@@ -80,29 +80,35 @@
                     <tr>
                         {{-- Sortable Header Helper --}}
                         @php
-                            function getSortUrl($column, $currentSort, $currentDirection, $date)
-                            {
-                                if ($currentSort === $column) {
-                                    // Toggle direction
-                                    $newDirection = $currentDirection === 'asc' ? 'desc' : 'asc';
-                                } else {
-                                    // Default to asc for new column
-                                    $newDirection = 'asc';
+                            if (!function_exists('getSortUrl')) {
+                                function getSortUrl($column, $currentSort, $currentDirection, $date)
+                                {
+                                    if ($currentSort === $column) {
+                                        // Toggle direction
+                                        $newDirection = $currentDirection === 'asc' ? 'desc' : 'asc';
+                                    } else {
+                                        // Default to asc for new column
+                                        $newDirection = 'asc';
+                                    }
+                                    return route('daily_report.operator.show', ['date' => $date, 'sort' => $column, 'direction' => $newDirection]);
                                 }
-                                return route('daily_report.operator.show', ['date' => $date, 'sort' => $column, 'direction' => $newDirection]);
                             }
 
-                            function getSortArrow($column, $currentSort, $currentDirection)
-                            {
-                                if ($currentSort === $column) {
-                                    return $currentDirection === 'asc' ? '↑' : '↓';
+                            if (!function_exists('getSortArrow')) {
+                                function getSortArrow($column, $currentSort, $currentDirection)
+                                {
+                                    if ($currentSort === $column) {
+                                        return $currentDirection === 'asc' ? '↑' : '↓';
+                                    }
+                                    return '↕';
                                 }
-                                return '↕';
                             }
 
-                            function isSorted($column, $currentSort)
-                            {
-                                return $currentSort === $column;
+                            if (!function_exists('isSorted')) {
+                                function isSorted($column, $currentSort)
+                                {
+                                    return $currentSort === $column;
+                                }
                             }
                         @endphp
 
@@ -181,18 +187,31 @@
                     @forelse ($rows as $row)
                         <tr class="odd:bg-white even:bg-gray-50 hover:bg-emerald-50 transition-colors duration-150">
                             <td class="px-4 py-4 text-center font-bold text-gray-600">
-                                {{ $row->shift }}
+                                {{ $row->shift ?? '-' }}
                             </td>
                             <td class="px-4 py-4">
                                 <div class="font-semibold text-gray-800">{{ $row->operator->name ?? $row->operator_code }}</div>
                                 <div class="text-xs text-gray-400 font-mono">{{ $row->operator_code }}</div>
                             </td>
                             <td class="px-4 py-4">
-                                <span
-                                    class="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs font-mono font-bold">{{ $row->machine_code }}</span>
+                                @if($row->machine_code)
+                                    <span class="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs font-mono font-bold">{{ $row->machine_code }}</span>
+                                @elseif($row->production_claim_id)
+                                    <span class="bg-emerald-100 text-emerald-700 px-2 py-1 rounded text-xs font-mono font-bold">KITIR</span>
+                                @else
+                                    <span class="text-gray-400 text-xs">-</span>
+                                @endif
                             </td>
                             <td class="px-4 py-4">
-                                <div class="font-medium text-gray-900">{{ $row->item->name ?? $row->item_code }}</div>
+                                <div class="font-medium text-gray-900">
+                                    {{ $row->item->name ?? $row->item_code }}
+                                    @if($row->production_claim_id)
+                                        <span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700">Claim</span>
+                                    @endif
+                                </div>
+                                @if($row->traveler_number)
+                                    <div class="text-xs text-blue-600 font-mono mt-0.5">{{ $row->traveler_number }}</div>
+                                @endif
                                 @if($row->heat_number)
                                     <div class="text-xs text-emerald-600 font-mono mt-0.5">HN: {{ $row->heat_number }}</div>
                                 @endif
@@ -230,7 +249,11 @@
                                 </span>
                             </td>
                             <td class="px-4 py-4 text-center">
-                                @if(!$isLocked && !auth()->user()->isReadOnly())
+                                @if($row->production_claim_id)
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200" title="Kelola melalui halaman Production Claim">
+                                        Via Claim
+                                    </span>
+                                @elseif(!$isLocked && !auth()->user()->isReadOnly())
                                     <div class="flex items-center justify-center gap-1">
                                         {{-- Edit Button --}}
                                         <a href="{{ route('daily_report.operator.edit', $row->id) }}"

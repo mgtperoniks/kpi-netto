@@ -7,8 +7,10 @@ use App\Models\MdHeatNumberMirror;
 use App\Models\MdOperatorMirror;
 use App\Models\ProcessTarget;
 use App\Models\ProductionClaim;
+use App\Models\ProductionLog;
 use App\Models\Scopes\DepartmentScope;
 use App\Models\User;
+use App\Services\DailyKpiService;
 use App\Services\Integration\KitirResolverService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -247,6 +249,9 @@ class ProductionClaimService
                 'created_at' => now(),
             ]);
 
+            $this->projectClaimToProductionLog($claim);
+            DailyKpiService::generateOperatorDaily($claim->production_date->format('Y-m-d'));
+
             return ['claim' => $claim, 'duplicate' => false];
         });
     }
@@ -350,6 +355,7 @@ class ProductionClaimService
                 ]);
             }
 
+            $oldDateStr = $lockedClaim->production_date->format('Y-m-d');
             $oldValues = $lockedClaim->only([
                 'production_date',
                 'time_start',
@@ -361,7 +367,7 @@ class ProductionClaimService
                 'override_reason',
                 'status',
             ]);
-            $oldValues['production_date'] = $lockedClaim->production_date->format('Y-m-d');
+            $oldValues['production_date'] = $oldDateStr;
 
             $lockedClaim->update([
                 'production_date' => $newDate,
@@ -400,7 +406,15 @@ class ProductionClaimService
                 'created_at' => now(),
             ]);
 
-            return $lockedClaim->fresh();
+            $freshClaim = $lockedClaim->fresh();
+            $this->projectClaimToProductionLog($freshClaim);
+
+            DailyKpiService::generateOperatorDaily($newDate);
+            if ($oldDateStr !== $newDate) {
+                DailyKpiService::generateOperatorDaily($oldDateStr);
+            }
+
+            return $freshClaim;
         });
     }
 
@@ -479,6 +493,14 @@ class ProductionClaimService
                 'ip_address' => $ipAddress,
                 'created_at' => now(),
             ]);
+
+            $affectedDate = $lockedClaim->production_date->format('Y-m-d');
+
+            ProductionLog::withoutGlobalScopes()
+                ->where('production_claim_id', $lockedClaim->id)
+                ->delete();
+
+            DailyKpiService::generateOperatorDaily($affectedDate);
 
             return $lockedClaim->fresh();
         });
@@ -577,5 +599,106 @@ class ProductionClaimService
         }
 
         return round($workSeconds / 3600, 2);
+    }
+
+    /**
+     * Project an active (submitted/corrected) ProductionClaim 1:1 into production_logs
+     * so all legacy KPI calculations and reports include it without double counting.
+     */
+    public function projectClaimToProductionLog(ProductionClaim $claim): ProductionLog
+    {
+        $prodDate = $claim->production_date->format('Y-m-d');
+        $workSeconds = $this->calculateWorkSeconds((string) $claim->time_start, (string) $claim->time_end);
+        $workHours = round($workSeconds / 3600, 2);
+
+        $shiftTarget = $this->resolveShiftTargetForClaim($claim, $prodDate);
+        $fullShiftSeconds = 7 * 3600; // 25200 seconds (7 hours), identical to Netto legacy
+        $targetQty = $shiftTarget > 0 ? (int) floor(($shiftTarget / $fullShiftSeconds) * $workSeconds) : 0;
+        $actualQty = (int) $claim->actual_ok_qty;
+        $achievementPercent = $targetQty > 0 ? round(($actualQty / $targetQty) * 100, 2) : 0;
+
+        $mirror = $claim->heatNumberMirror;
+        $remark = $claim->reject_qty > 0
+            ? "Reject: {$claim->reject_qty} pcs" . ($claim->reject_reason ? " ({$claim->reject_reason})" : '')
+            : null;
+        $note = $claim->override_reason ? "Override: {$claim->override_reason}" : null;
+
+        return ProductionLog::withoutGlobalScopes()->updateOrCreate(
+            ['production_claim_id' => $claim->id],
+            [
+                'department_code' => $claim->department_code,
+                'production_date' => $prodDate,
+                'shift' => null,
+                'operator_code' => strtolower(trim((string) $claim->operator_code)),
+                'machine_code' => null,
+                'item_code' => trim((string) $claim->process_name),
+                'heat_number' => $claim->heat_number,
+                'traveler_number' => $claim->traveler_number,
+                'size' => $mirror?->size,
+                'customer' => $mirror?->customer,
+                'line' => $mirror?->line,
+                'time_start' => substr((string) $claim->time_start, 0, 5),
+                'time_end' => substr((string) $claim->time_end, 0, 5),
+                'work_hours' => $workHours,
+                'cycle_time_used_sec' => 0,
+                'target_qty' => $targetQty,
+                'actual_qty' => $actualQty,
+                'achievement_percent' => $achievementPercent,
+                'remark' => $remark,
+                'note' => $note,
+            ]
+        );
+    }
+
+    protected function calculateWorkSeconds(string $timeStart, string $timeEnd): int
+    {
+        $startSeconds = strtotime($timeStart);
+        $endSeconds = strtotime($timeEnd);
+
+        if ($startSeconds === false || $endSeconds === false) {
+            throw ValidationException::withMessages([
+                'time_start' => 'Format waktu tidak valid.',
+            ]);
+        }
+
+        if ($endSeconds < $startSeconds) {
+            $endSeconds += 86400;
+        }
+
+        $workSeconds = $endSeconds - $startSeconds;
+        if ($workSeconds <= 0) {
+            throw ValidationException::withMessages([
+                'time_end' => 'Jam selesai harus lebih besar dari jam mulai.',
+            ]);
+        }
+
+        return $workSeconds;
+    }
+
+    protected function resolveShiftTargetForClaim(ProductionClaim $claim, string $prodDate): int
+    {
+        $month = (int) date('n', strtotime($prodDate));
+        $year = (int) date('Y', strtotime($prodDate));
+        $procKey = strtolower(trim((string) $claim->process_name));
+
+        $pt = $claim->processTarget;
+        if (
+            $pt
+            && (int) $pt->month === $month
+            && (int) $pt->year === $year
+            && trim((string) $pt->department_code) === trim((string) $claim->department_code)
+            && strtolower(trim((string) $pt->process_name)) === $procKey
+        ) {
+            return (int) $pt->target_qty;
+        }
+
+        $fallback = ProcessTarget::withoutGlobalScopes()
+            ->where('department_code', $claim->department_code)
+            ->where('month', $month)
+            ->where('year', $year)
+            ->get()
+            ->first(fn ($item) => strtolower(trim((string) $item->process_name)) === $procKey);
+
+        return $fallback ? (int) $fallback->target_qty : 0;
     }
 }

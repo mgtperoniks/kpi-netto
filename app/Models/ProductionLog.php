@@ -11,6 +11,7 @@ class ProductionLog extends Model
     use HasDepartmentScope, \App\Traits\LoggableTrait;
 
     protected $fillable = [
+        'production_claim_id',
         'department_code',
         'production_date',
         'shift',
@@ -18,6 +19,7 @@ class ProductionLog extends Model
         'machine_code',
         'item_code',
         'heat_number',
+        'traveler_number',
         'size',
         'customer',
         'line',
@@ -34,7 +36,7 @@ class ProductionLog extends Model
 
     public function getMachineCodeAttribute($value)
     {
-        return strtoupper($value);
+        return ($value !== null && $value !== '') ? strtoupper((string) $value) : null;
     }
 
     public function getItemCodeAttribute($value)
@@ -44,6 +46,11 @@ class ProductionLog extends Model
     public function getOperatorCodeAttribute($value)
     {
         return strtoupper($value);
+    }
+
+    public function productionClaim()
+    {
+        return $this->belongsTo(ProductionClaim::class, 'production_claim_id');
     }
 
     public function machine()

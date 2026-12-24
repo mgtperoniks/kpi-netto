@@ -62,6 +62,8 @@ class TrackingMachineController extends Controller
         $shifts = [];
         if ($startDate === $endDate) {
             $shifts = ProductionLog::where('production_date', $startDate)
+                ->whereNotNull('machine_code')
+                ->where('machine_code', '!=', '')
                 ->select('machine_code', 'shift')
                 ->distinct()
                 ->get()

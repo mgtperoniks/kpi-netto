@@ -44,9 +44,9 @@ class OperatorKpiExport implements FromCollection, WithHeadings, WithStyles
 
                 return [
                     'tanggal' => $row->production_date,
-                    'shift' => $row->shift,
+                    'shift' => $row->shift ?? '-',
                     'operator' => $opName,
-                    'machine' => $row->machine_code,
+                    'machine' => $row->machine_code ?? ($row->production_claim_id ? 'KITIR' : '-'),
                     'item' => $itemName,
                     'time_start' => $row->time_start,
                     'time_end' => $row->time_end,

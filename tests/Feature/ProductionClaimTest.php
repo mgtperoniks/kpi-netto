@@ -152,13 +152,15 @@ class ProductionClaimTest extends TestCase
         Schema::dropIfExists('production_logs');
         Schema::create('production_logs', function (Blueprint $table) {
             $table->id();
+            $table->unsignedBigInteger('production_claim_id')->nullable()->unique();
             $table->string('department_code', 20)->nullable()->index();
             $table->date('production_date');
             $table->string('shift')->nullable();
             $table->string('operator_code');
-            $table->string('machine_code');
+            $table->string('machine_code')->nullable();
             $table->string('item_code');
             $table->string('heat_number', 50)->nullable();
+            $table->string('traveler_number', 50)->nullable()->index();
             $table->string('size', 20)->nullable();
             $table->string('customer', 50)->nullable();
             $table->string('line', 20)->nullable();
@@ -345,9 +347,9 @@ class ProductionClaimTest extends TestCase
         $this->assertSame('created', $audit->action);
         $this->assertSame($this->spvUser->id, $audit->actor_id);
 
-        // Decision 1: production_logs, daily_kpi_operator, and mirror cor_qty MUST remain untouched
-        $this->assertSame(0, ProductionLog::count());
-        $this->assertSame(0, DailyKpiOperator::count());
+        // Hybrid Alternatif 3: exactly 1 production_logs projection + daily_kpi_operator updated; mirror cor_qty untouched
+        $this->assertSame(1, ProductionLog::withoutGlobalScopes()->where('production_claim_id', $claim->id)->count());
+        $this->assertSame(1, DailyKpiOperator::withoutGlobalScopes()->count());
         $this->assertSame(100, MdHeatNumberMirror::where('traveler_number', 'KTR-20261223-0001')->value('cor_qty'));
     }
 

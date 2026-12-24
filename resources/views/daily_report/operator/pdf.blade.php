@@ -157,14 +157,20 @@
             @endphp
             @foreach($rows as $row)
                 <tr>
-                    <td class="text-center">{{ $row->shift }}</td>
+                    <td class="text-center">{{ $row->shift ?? '-' }}</td>
                     <td>
                         <strong>{{ $row->operator->name ?? $row->operator_code }}</strong><br>
                         <small>{{ $row->operator_code }}</small>
                     </td>
-                    <td class="col-mc">{{ $row->machine_code }}</td>
+                    <td class="col-mc">{{ $row->machine_code ?? ($row->production_claim_id ? 'KITIR' : '-') }}</td>
                     <td>
                         {{ $row->item->name ?? $row->item_code }}
+                        @if($row->production_claim_id)
+                            <small>[Claim]</small>
+                        @endif
+                        @if($row->traveler_number)
+                            <br><small>Kitir: {{ $row->traveler_number }}</small>
+                        @endif
                         @if($row->heat_number)
                             <br><small>HN: {{ $row->heat_number }}</small>
                         @endif

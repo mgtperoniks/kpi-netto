@@ -68,4 +68,9 @@ class ProductionClaim extends Model
     {
         return $this->belongsTo(ProcessTarget::class, 'process_target_id');
     }
+
+    public function productionLog()
+    {
+        return $this->hasOne(ProductionLog::class, 'production_claim_id');
+    }
 }

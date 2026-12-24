@@ -146,12 +146,15 @@
                 @endphp
                 <tr>
                     <td class="text-center">{{ \Carbon\Carbon::parse($tgl)->format('j-M') }}</td>
-                    <td class="text-center">{{ $row->shift }}</td>
+                    <td class="text-center">{{ $row->shift ?? '-' }}</td>
                     <td>{{ $operatorNames[$row->operator_code] ?? $row->operator_code }}</td>
-                    <td class="text-center">{{ $row->machine_code }}</td>
+                    <td class="text-center">{{ $row->machine_code ?? ($row->production_claim_id ? 'KITIR' : '-') }}</td>
                     <td class="text-center">{{ $row->heat_number }}</td>
                     <td>
                         {{ $row->item->name ?? $row->item_code }}
+                        @if($row->traveler_number)
+                            <br><span style="color:#1d4ed8; font-size:8pt;">{{ $row->traveler_number }}</span>
+                        @endif
                         @if($row->size)
                             <span style="color:#666; font-size:8pt;">({{ $row->size }})</span>
                         @endif

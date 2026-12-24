@@ -64,6 +64,8 @@ class DailyKpiService
     {
         $rows = ProductionLog::withoutGlobalScopes()
             ->where('production_date', $date)
+            ->whereNotNull('machine_code')
+            ->where('machine_code', '!=', '')
             ->select(
                 'department_code',
                 'machine_code',

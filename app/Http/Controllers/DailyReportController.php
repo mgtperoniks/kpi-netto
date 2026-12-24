@@ -188,6 +188,10 @@ class DailyReportController extends Controller
 
         $log = ProductionLog::with(['operator', 'machine', 'item'])->findOrFail($id);
 
+        if ($log->production_claim_id !== null) {
+            abort(403, 'Data berasal dari Production Claim dan hanya dapat dikoreksi atau dibatalkan melalui halaman Production Claim.');
+        }
+
         if (\App\Services\DateLockService::isLocked($log->production_date)) {
             abort(403, 'Data sudah dikunci. Tidak dapat mengedit.');
         }
@@ -230,6 +234,10 @@ class DailyReportController extends Controller
         }
 
         $log = ProductionLog::findOrFail($id);
+
+        if ($log->production_claim_id !== null) {
+            abort(403, 'Data berasal dari Production Claim dan hanya dapat dikoreksi atau dibatalkan melalui halaman Production Claim.');
+        }
 
         // Validate ORIGINAL date lock status
         if (\App\Services\DateLockService::isLocked($log->production_date)) {
@@ -365,6 +373,10 @@ class DailyReportController extends Controller
         }
 
         $log = ProductionLog::findOrFail($id);
+
+        if ($log->production_claim_id !== null) {
+            abort(403, 'Data berasal dari Production Claim dan hanya dapat dikoreksi atau dibatalkan melalui halaman Production Claim.');
+        }
 
         if (\App\Services\DateLockService::isLocked($log->production_date)) {
             abort(403, 'Date is locked. Cannot delete data.');
