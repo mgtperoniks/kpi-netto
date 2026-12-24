@@ -59,7 +59,7 @@ class ProductionClaimService
             return false;
         }
 
-        return in_array(strtolower(trim((string) $user->role)), ['admin', 'spv', 'mr', 'direktur'], true);
+        return in_array(strtolower(trim((string) $user->role)), ['admin', 'admin_dept', 'spv', 'mr', 'direktur'], true);
     }
 
     /**

@@ -1102,4 +1102,140 @@ class ProductionClaimTest extends TestCase
                 'idempotency_key' => 'key-all-block-1',
             ])->assertStatus(422);
     }
+
+    public function test_admin_dept_can_mutate_own_department_claims_and_other_roles_remain_enforced(): void
+    {
+        $adminDeptFitting = User::create([
+            'name' => 'Netto Fitting',
+            'email' => 'adminnettofitting@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'admin_dept',
+            'department_code' => '403.2.1',
+        ]);
+
+        $adminDeptFlange = User::create([
+            'name' => 'Netto Flange',
+            'email' => 'adminnettoflange@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'admin_dept',
+            'department_code' => '403.1.1',
+        ]);
+
+        $operatorUser = User::create([
+            'name' => 'Operator User',
+            'email' => 'operator@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'operator',
+            'department_code' => '403.1.1',
+        ]);
+
+        $direkturUser = User::create([
+            'name' => 'Direktur User',
+            'email' => 'direktur@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'direktur',
+            'department_code' => null,
+        ]);
+
+        $procFitting = ProcessTarget::create([
+            'department_code' => '403.2.1',
+            'process_name' => 'GERINDA HALUS PF',
+            'month' => (int) date('n'),
+            'year' => (int) date('Y'),
+            'target_qty' => 600,
+        ]);
+
+        MdHeatNumberMirror::create([
+            'traveler_number' => 'PFKTR-20261224-0777',
+            'heat_number' => 'HN-PF-777',
+            'item_code' => null,
+            'item_name' => 'Elbow Fitting 2 Inch',
+            'cor_qty' => 200,
+            'status' => 'active',
+        ]);
+
+        // 1. admin_dept 403.2.1 creates PFKTR claim -> 201
+        $claim1Id = $this->actingAs($adminDeptFitting)->postJson(route('production.claims.store'), [
+            'traveler_number' => 'PFKTR-20261224-0777',
+            'production_date' => date('Y-m-d'),
+            'process_id' => $procFitting->id,
+            'operator_code' => 'OP-NT-01',
+            'time_start' => '07:00',
+            'time_end' => '11:00',
+            'actual_ok_qty' => 168,
+            'reject_qty' => 0,
+            'idempotency_key' => 'key-admdept-1',
+        ])->assertStatus(201)->json('claim.id');
+
+        // 2. admin_dept 403.2.1 corrects own submitted claim -> 200
+        $this->actingAs($adminDeptFitting)->putJson(route('production.claims.correct', $claim1Id), [
+            'actual_ok_qty' => 170,
+            'reject_qty' => 0,
+            'correction_reason' => 'Koreksi hitungan fisik',
+        ])->assertStatus(200)->assertJsonPath('claim.status', 'corrected');
+
+        // 3. admin_dept 403.2.1 creates second claim and cancels it -> 200
+        $claim2Id = $this->actingAs($adminDeptFitting)->postJson(route('production.claims.store'), [
+            'traveler_number' => 'PFKTR-20261224-0777',
+            'production_date' => date('Y-m-d'),
+            'process_id' => $procFitting->id,
+            'operator_code' => 'OP-NT-02',
+            'time_start' => '11:00',
+            'time_end' => '12:00',
+            'actual_ok_qty' => 20,
+            'reject_qty' => 0,
+            'idempotency_key' => 'key-admdept-2',
+        ])->assertStatus(201)->json('claim.id');
+
+        $this->actingAs($adminDeptFitting)->postJson(route('production.claims.cancel', $claim2Id), [
+            'cancel_reason' => 'Salah pilih operator',
+        ])->assertStatus(200)->assertJsonPath('claim.status', 'cancelled');
+
+        // 4. admin_dept 403.2.1 rejected (422) when attempting KTR (403.1.1)
+        $this->actingAs($adminDeptFitting)->postJson(route('production.claims.store'), [
+            'traveler_number' => 'KTR-20261223-0001',
+            'production_date' => date('Y-m-d'),
+            'process_id' => $this->procBlasting->id,
+            'operator_code' => 'OP-NT-01',
+            'time_start' => '07:00',
+            'time_end' => '08:00',
+            'actual_ok_qty' => 10,
+            'idempotency_key' => 'key-admdept-cross',
+        ])->assertStatus(422);
+
+        // 5. admin_dept 403.1.1 cannot context switch via /api/context/set or /api/sync
+        $this->actingAs($adminDeptFlange)
+            ->postJson(route('api.context.set'), ['department_code' => '403.2.1'])
+            ->assertStatus(403);
+
+        $this->actingAs($adminDeptFlange)
+            ->getJson('/api/sync?department_context=403.2.1')
+            ->assertStatus(403);
+
+        // 6. operator role cannot mutate claims (403)
+        $this->actingAs($operatorUser)->postJson(route('production.claims.store'), [
+            'traveler_number' => 'KTR-20261223-0001',
+            'production_date' => date('Y-m-d'),
+            'process_id' => $this->procBlasting->id,
+            'operator_code' => 'OP-NT-01',
+            'time_start' => '07:00',
+            'time_end' => '08:00',
+            'actual_ok_qty' => 10,
+            'idempotency_key' => 'key-op-deny',
+        ])->assertStatus(403);
+
+        // 7. direktur role with explicit 403.1.1 context can create KTR claim -> 201
+        $this->actingAs($direkturUser)
+            ->withSession(['selected_department_code' => '403.1.1'])
+            ->postJson(route('production.claims.store'), [
+                'traveler_number' => 'KTR-20261223-0001',
+                'production_date' => date('Y-m-d'),
+                'process_id' => $this->procBlasting->id,
+                'operator_code' => 'OP-NT-01',
+                'time_start' => '13:00',
+                'time_end' => '14:00',
+                'actual_ok_qty' => 15,
+                'idempotency_key' => 'key-dir-ok',
+            ])->assertStatus(201);
+    }
 }
