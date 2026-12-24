@@ -628,9 +628,12 @@ class ProductionClaimTest extends TestCase
         $page->assertSee('overflow-x-hidden');
         $page->assertSee('inputmode="numeric"', false);
         $page->assertSee('safe-area-inset-bottom');
-        $page->assertSee('Scan QR');
-        $page->assertSee('Input Harian (Legacy)');
+        $page->assertSee('Input Produksi');
+        $page->assertSee('Scan / Cari Kitir');
+        $page->assertSee('Scan QR Kitir');
+        $page->assertDontSee('Input Harian (Legacy)');
         $page->assertSee('Simpan Claim Produksi');
+        $page->assertSee('Simpan Data Produksi');
 
         // Legacy production/store + Dashboard + Daily Report + Leaderboard
         $this->actingAs($this->spvUser)->post(route('production.store'), [

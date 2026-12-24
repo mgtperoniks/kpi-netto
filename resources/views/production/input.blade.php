@@ -1,43 +1,22 @@
 @extends('layouts.app')
 
-@section('title', 'Input Hasil Produksi & Claim Kitir')
+@section('title', 'Input Produksi')
 
 @section('content')
     <div x-data="productionForm()" class="w-full max-w-4xl mx-auto px-1 sm:px-4 pb-36 md:pb-12 scroll-pb-36 overflow-x-hidden">
 
         {{-- Header --}}
-        <div class="mb-4 sm:mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div class="mb-4 sm:mb-6">
             <div class="min-w-0">
-                <h1 class="text-xl sm:text-2xl font-bold text-gray-800 truncate">Produksi Netto</h1>
-                <p class="text-xs sm:text-sm text-slate-500">Departemen Netto • Claim Kitir & KPI Tracking</p>
+                <h1 class="text-xl sm:text-2xl font-bold text-gray-800 truncate">Input Produksi</h1>
+                <p class="text-xs sm:text-sm text-slate-500">Departemen Netto • Scan Kitir &amp; Pencatatan Hasil Produksi</p>
             </div>
-            <button type="button" @click="activeMode = 'claim'; startScanner()"
-                class="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-3 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-bold text-sm rounded-xl shadow-md shadow-emerald-500/20 transition-all min-h-[48px]">
-                <span class="material-icons-round text-xl">qr_code_scanner</span>
-                <span>Scan QR Kitir</span>
-            </button>
-        </div>
-
-        {{-- Mode Switcher (Claim Kitir vs Form Produksi Legacy) --}}
-        <div class="grid grid-cols-2 gap-2 bg-slate-100 p-1.5 rounded-2xl mb-5">
-            <button type="button" @click="activeMode = 'claim'"
-                :class="activeMode === 'claim' ? 'bg-white text-emerald-700 shadow-sm' : 'text-slate-600 hover:text-slate-800'"
-                class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all min-h-[44px]">
-                <span class="material-icons-round text-base">qr_code_2</span>
-                <span>Claim Kitir</span>
-            </button>
-            <button type="button" @click="activeMode = 'legacy'"
-                :class="activeMode === 'legacy' ? 'bg-white text-slate-800 shadow-sm' : 'text-slate-600 hover:text-slate-800'"
-                class="py-2.5 px-3 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all min-h-[44px]">
-                <span class="material-icons-round text-base">edit_note</span>
-                <span>Input Harian (Legacy)</span>
-            </button>
         </div>
 
         {{-- ================================================================= --}}
-        {{-- MODE 1: PRODUCTION CLAIM ENGINE (MOBILE-FIRST STEP-BY-STEP FLOW)  --}}
+        {{-- UNIFIED INPUT PRODUKSI: SCAN / CARI KITIR + FORM INPUT            --}}
         {{-- ================================================================= --}}
-        <div x-show="activeMode === 'claim'" class="space-y-4">
+        <div class="space-y-4">
 
             {{-- STEP 1: SCAN QR / MANUAL TRAVELER NUMBER --}}
             <div class="bg-white p-4 sm:p-6 rounded-2xl shadow-sm border border-slate-100 space-y-4">
@@ -54,7 +33,7 @@
                         <button type="button" @click="startScanner()"
                             class="w-full bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 active:scale-[0.98] text-white font-bold py-3 px-4 rounded-xl shadow-md shadow-emerald-500/20 flex items-center justify-center gap-2 transition-all min-h-[48px]">
                             <span class="material-icons-round text-xl">qr_code_scanner</span>
-                            <span>Scan QR</span>
+                            <span>Scan QR Kitir</span>
                         </button>
                     </div>
 
@@ -373,9 +352,19 @@
         </div>
 
         {{-- ================================================================= --}}
-        {{-- MODE 2: FORM PRODUKSI LEGACY (TETAP INDEPENDEN & UTUH)            --}}
+        {{-- INPUT MANUAL TANPA KITIR (COLLAPSIBLE FALLBACK - LEGACY ENDPOINT) --}}
         {{-- ================================================================= --}}
-        <div x-show="activeMode === 'legacy'" x-cloak style="display: none;">
+        <div x-show="!resolvedKitir" class="mt-4">
+            <div class="flex justify-center">
+                <button type="button" @click="activeMode = (activeMode === 'legacy' ? 'claim' : 'legacy')"
+                    class="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-slate-500 hover:text-emerald-700 py-2 px-3 rounded-xl hover:bg-slate-100 transition-colors">
+                    <span class="material-icons-round text-base" x-text="activeMode === 'legacy' ? 'expand_less' : 'edit_note'"></span>
+                    <span x-text="activeMode === 'legacy' ? 'Tutup Form Input Manual Tanpa Kitir' : 'Input Manual Tanpa Kitir (Dengan Mesin)'"></span>
+                </button>
+            </div>
+        </div>
+
+        <div x-show="!resolvedKitir && activeMode === 'legacy'" x-cloak style="display: none;" class="mt-3">
             <form id="production-form" action="{{ route('production.store') }}" method="POST" class="space-y-4 sm:space-y-6">
                 @csrf
 
