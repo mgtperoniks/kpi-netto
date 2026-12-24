@@ -240,6 +240,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/search/machines', [\App\Http\Controllers\AutocompleteController::class, 'searchMachines'])->name('search.machines');
         Route::get('/search/heat-numbers', [\App\Http\Controllers\AutocompleteController::class, 'searchHeatNumbers'])->name('search.heat_numbers');
         Route::get('/resolve/ktr', [\App\Http\Controllers\AutocompleteController::class, 'resolveKtr'])->name('resolve.ktr');
+        Route::get('/reporting/unified-comparison', [\App\Http\Controllers\UnifiedReportingController::class, 'comparison'])->name('reporting.unified_comparison');
         Route::get('/item-stats/{code}', [\App\Http\Controllers\AutocompleteController::class, 'getItemStats'])->name('item.stats');
 
         Route::any('/sync', [\App\Http\Controllers\ManualSyncController::class, 'sync'])->name('manual.sync');
@@ -248,4 +249,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/context/departments', [\App\Http\Controllers\ContextSwitcherController::class, 'getDepartments'])->name('context.departments');
         Route::post('/context/set', [\App\Http\Controllers\ContextSwitcherController::class, 'setDepartment'])->name('context.set');
     });
+
+    Route::get('/reporting/unified-reconciliation', [\App\Http\Controllers\UnifiedReportingController::class, 'reconciliation'])
+        ->name('reporting.unified_reconciliation');
 });
