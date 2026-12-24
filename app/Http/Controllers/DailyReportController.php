@@ -59,11 +59,8 @@ class DailyReportController extends Controller
     public function operatorIndex()
     {
         // Ambil summary per tanggal
-        $dates = ProductionLog::selectRaw('
+        $dates = \App\Models\ProductionLog::selectRaw('
                 production_date, 
-                SUM(actual_qty) as total_qty, 
-                SUM(target_qty) as total_target, 
-                AVG(achievement_percent) as avg_kpi,
                 COUNT(*) as total_logs
             ')
             ->groupBy('production_date')
@@ -72,43 +69,23 @@ class DailyReportController extends Controller
 
         $activeDepartment = session('selected_department_code', auth()->user()->department_code);
 
-        // Calculate lock status and distribution metrics for each date
+        // Calculate Phase 1 KPI summary, lock status, and distribution metrics for each date
         $dates->transform(function ($item) use ($activeDepartment) {
             $item->is_locked = \App\Services\DateLockService::isLocked($item->production_date);
 
-            // Fetch specific distribution metrics for this date
+            $opSummaries = \App\Services\DailyKpiService::getOperatorDailySummaryForDate($item->production_date);
+            $item->total_qty = (int) $opSummaries->sum('total_actual_qty');
+            $item->total_target = (int) $opSummaries->sum('total_target_qty');
+            $item->avg_kpi = $opSummaries->isNotEmpty()
+                ? round((float) $opSummaries->avg('kpi_percent'), 2)
+                : 0;
+
+            // Fetch specific distribution metrics for this date using Phase 1 grouped calculation
             if ($activeDepartment === '403.1.1') {
-                $dist = ProductionLog::where('production_date', $item->production_date)
-                    ->where('item_code', 'distribusi fl')
-                    ->selectRaw('SUM(actual_qty) as actual, SUM(target_qty) as target')
-                    ->first();
-
-                $item->distribusi_fl = [
-                    'actual' => $dist->actual ?? 0,
-                    'target' => $dist->target ?? 0
-                ];
+                $item->distribusi_fl = \App\Services\DailyKpiService::getProcessSummaryForDate($item->production_date, 'distribusi fl');
             } elseif ($activeDepartment === '403.2.1') {
-                // PF
-                $distPf = ProductionLog::where('production_date', $item->production_date)
-                    ->where('item_code', 'distribusi pf')
-                    ->selectRaw('SUM(actual_qty) as actual, SUM(target_qty) as target')
-                    ->first();
-
-                $item->distribusi_pf = [
-                    'actual' => $distPf->actual ?? 0,
-                    'target' => $distPf->target ?? 0
-                ];
-
-                // Flange Fitting
-                $distFf = ProductionLog::where('production_date', $item->production_date)
-                    ->where('item_code', 'distribusi flange fitting')
-                    ->selectRaw('SUM(actual_qty) as actual, SUM(target_qty) as target')
-                    ->first();
-
-                $item->distribusi_ff = [
-                    'actual' => $distFf->actual ?? 0,
-                    'target' => $distFf->target ?? 0
-                ];
+                $item->distribusi_pf = \App\Services\DailyKpiService::getProcessSummaryForDate($item->production_date, 'distribusi pf');
+                $item->distribusi_ff = \App\Services\DailyKpiService::getProcessSummaryForDate($item->production_date, 'distribusi flange fitting');
             }
 
             return $item;
@@ -151,7 +128,7 @@ class DailyReportController extends Controller
         ];
 
         // Build query
-        $query = ProductionLog::with(['operator', 'machine', 'item'])
+        $query = ProductionLog::with(['operator', 'machine', 'item', 'productionClaim'])
             ->where('production_date', $date);
 
         // Apply sorting
@@ -425,7 +402,7 @@ class DailyReportController extends Controller
         ];
 
         // Build query
-        $query = ProductionLog::with(['operator', 'machine', 'item'])
+        $query = ProductionLog::with(['operator', 'machine', 'item', 'productionClaim'])
             ->where('production_date', $date);
 
         // Apply sorting
@@ -457,12 +434,18 @@ class DailyReportController extends Controller
             ];
         }
 
-        // Calculate daily total (all shifts combined)
+        // Calculate daily total using Phase 1 operator summaries (non-overlapping intervals & ProcessTarget)
+        $operatorDailyKpi = \App\Services\DailyKpiService::getOperatorDailySummaryForDate($date)
+            ->keyBy('operator_code');
+
+        $dailyActual = (int) $operatorDailyKpi->sum('total_actual_qty');
+        $dailyTarget = (int) $operatorDailyKpi->sum('total_target_qty');
+
         $dailyTotal = [
-            'actual' => $rows->sum('actual_qty'),
-            'target' => $rows->sum('target_qty'),
-            'percentage' => $rows->sum('target_qty') > 0
-                ? round(($rows->sum('actual_qty') / $rows->sum('target_qty')) * 100, 1)
+            'actual' => $dailyActual,
+            'target' => $dailyTarget,
+            'percentage' => $dailyTarget > 0
+                ? round(($dailyActual / $dailyTarget) * 100, 1)
                 : 0,
         ];
 
@@ -480,6 +463,7 @@ class DailyReportController extends Controller
             'date' => $date,
             'shiftSummary' => $shiftSummary,
             'dailyTotal' => $dailyTotal,
+            'operatorDailyKpi' => $operatorDailyKpi,
             'remarkBreakdown' => $remarkBreakdown,
         ]);
 

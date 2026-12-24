@@ -22,7 +22,7 @@ class OperatorKpiExport implements FromCollection, WithHeadings, WithStyles
 
     public function collection()
     {
-        $query = \App\Models\ProductionLog::with(['machine', 'item'])
+        $query = \App\Models\ProductionLog::with(['machine', 'item', 'productionClaim'])
             ->whereBetween('production_date', [$this->startDate, $this->endDate]);
 
         if ($this->operatorCode && $this->operatorCode !== 'all') {
@@ -38,8 +38,17 @@ class OperatorKpiExport implements FromCollection, WithHeadings, WithStyles
             ->map(function ($row) {
                 $opName = \App\Models\MdOperatorMirror::where('code', $row->operator_code)->value('name') ?? $row->operator_code;
                 $itemName = $row->item->name ?? $row->item_code;
+                if ($row->productionClaim && !empty($row->productionClaim->item_name)) {
+                    $itemName .= ' - ' . $row->productionClaim->item_name;
+                }
                 if (!empty($row->size)) {
                     $itemName .= ' (' . $row->size . ')';
+                }
+                if (!empty($row->heat_number)) {
+                    $itemName .= ' | Heat: ' . $row->heat_number;
+                }
+                if (!empty($row->traveler_number)) {
+                    $itemName .= ' | Traveler: ' . $row->traveler_number;
                 }
 
                 return [

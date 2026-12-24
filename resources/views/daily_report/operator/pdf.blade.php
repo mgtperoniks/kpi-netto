@@ -164,15 +164,18 @@
                     </td>
                     <td class="col-mc">{{ $row->machine_code ?? ($row->production_claim_id ? 'KITIR' : '-') }}</td>
                     <td>
-                        {{ $row->item->name ?? $row->item_code }}
+                        <strong>{{ $row->item->name ?? $row->item_code }}</strong>
                         @if($row->production_claim_id)
                             <small>[Claim]</small>
                         @endif
-                        @if($row->traveler_number)
-                            <br><small>Kitir: {{ $row->traveler_number }}</small>
+                        @if($row->productionClaim && $row->productionClaim->item_name)
+                            <br>{{ $row->productionClaim->item_name }}
                         @endif
                         @if($row->heat_number)
-                            <br><small>HN: {{ $row->heat_number }}</small>
+                            <br><small>Heat: {{ $row->heat_number }}</small>
+                        @endif
+                        @if($row->traveler_number)
+                            <br><small style="color:#64748b">Traveler: {{ $row->traveler_number }}</small>
                         @endif
                         @if($row->remark)
                             <br><small style="color:red">{{ $row->remark }}</small>
@@ -196,8 +199,13 @@
                             elseif ($row->achievement_percent >= 85)
                                 $class = 'kpi-mid';
 
-                            $opTotal = $opTotals[$row->operator_code];
-                            $opAvg = $opTotal['target'] > 0 ? round(($opTotal['actual'] / $opTotal['target']) * 100, 2) : 0;
+                            $opKey = strtoupper(trim((string) $row->operator_code));
+                            if (isset($operatorDailyKpi[$opKey])) {
+                                $opAvg = (float) $operatorDailyKpi[$opKey]['kpi_percent'];
+                            } else {
+                                $opTotal = $opTotals[$row->operator_code];
+                                $opAvg = $opTotal['target'] > 0 ? round(($opTotal['actual'] / $opTotal['target']) * 100, 2) : 0;
+                            }
                             $avgClass = 'kpi-bad';
                             if ($opAvg >= 100)
                                 $avgClass = 'kpi-good';

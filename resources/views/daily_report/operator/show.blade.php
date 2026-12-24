@@ -203,17 +203,20 @@
                                 @endif
                             </td>
                             <td class="px-4 py-4">
-                                <div class="font-medium text-gray-900">
+                                <div class="font-bold text-gray-900">
                                     {{ $row->item->name ?? $row->item_code }}
                                     @if($row->production_claim_id)
                                         <span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700">Claim</span>
                                     @endif
                                 </div>
-                                @if($row->traveler_number)
-                                    <div class="text-xs text-blue-600 font-mono mt-0.5">{{ $row->traveler_number }}</div>
+                                @if($row->productionClaim && $row->productionClaim->item_name)
+                                    <div class="text-xs font-semibold text-gray-700 mt-0.5">{{ $row->productionClaim->item_name }}</div>
                                 @endif
                                 @if($row->heat_number)
-                                    <div class="text-xs text-emerald-600 font-mono mt-0.5">HN: {{ $row->heat_number }}</div>
+                                    <div class="text-xs text-emerald-600 font-mono mt-0.5">Heat: {{ $row->heat_number }}</div>
+                                @endif
+                                @if($row->traveler_number)
+                                    <div class="text-[11px] text-slate-400 font-mono mt-0.5">Traveler: {{ $row->traveler_number }}</div>
                                 @endif
                                 @if($row->remark)
                                     <div class="text-xs text-red-500 italic mt-1">{{ $row->remark }}</div>

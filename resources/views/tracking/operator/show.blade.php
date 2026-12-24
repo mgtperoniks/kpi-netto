@@ -99,15 +99,17 @@
                                 <div class="text-xs text-gray-400">{{ $act->machine_code ?? ($act->production_claim_id ? 'Production Claim' : '-') }}</div>
                             </td>
                             <td class="px-6 py-4">
-                                <div class="font-medium text-gray-800">
+                                <div class="font-bold text-gray-800">
                                     {{ $act->item->name ?? $act->item_code }}
                                     @if($act->production_claim_id)
                                         <span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700">Claim</span>
                                     @endif
                                 </div>
-                                <div class="text-xs text-gray-400 font-mono">{{ $act->item_code }}</div>
+                                @if($act->productionClaim && $act->productionClaim->item_name)
+                                    <div class="text-xs font-semibold text-gray-700 mt-0.5">{{ $act->productionClaim->item_name }}</div>
+                                @endif
                                 @if($act->traveler_number)
-                                    <div class="text-xs text-blue-600 font-mono mt-0.5">{{ $act->traveler_number }}</div>
+                                    <div class="text-[11px] text-slate-400 font-mono mt-0.5">Traveler: {{ $act->traveler_number }}</div>
                                 @endif
                                 @if($act->remark)
                                     <div class="text-xs text-red-600 mt-1 font-medium">{{ $act->remark }}</div>

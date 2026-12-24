@@ -151,12 +151,15 @@
                     <td class="text-center">{{ $row->machine_code ?? ($row->production_claim_id ? 'KITIR' : '-') }}</td>
                     <td class="text-center">{{ $row->heat_number }}</td>
                     <td>
-                        {{ $row->item->name ?? $row->item_code }}
-                        @if($row->traveler_number)
-                            <br><span style="color:#1d4ed8; font-size:8pt;">{{ $row->traveler_number }}</span>
+                        <strong>{{ $row->item->name ?? $row->item_code }}</strong>
+                        @if($row->productionClaim && $row->productionClaim->item_name)
+                            <br>{{ $row->productionClaim->item_name }}
                         @endif
                         @if($row->size)
                             <span style="color:#666; font-size:8pt;">({{ $row->size }})</span>
+                        @endif
+                        @if($row->traveler_number)
+                            <br><span style="color:#64748b; font-size:8pt;">Traveler: {{ $row->traveler_number }}</span>
                         @endif
                         @if($row->remark)
                             <br><span style="color:red; font-weight:bold;">{{ $row->remark }}</span>

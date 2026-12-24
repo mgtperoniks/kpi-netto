@@ -21,29 +21,23 @@ class DashboardController extends Controller
 
         /*
         |--------------------------------------------------------------------------
-        | 1. CARD STATS (Daily Aggregate - from Raw Logs for accuracy)
+        | 1. CARD STATS (Daily Aggregate - Phase 1 DailyKpiService)
         |--------------------------------------------------------------------------
         */
-        $dailyStats = \App\Models\ProductionLog::where('production_date', $date)
-            ->selectRaw('
-                COALESCE(SUM(target_qty), 0) as total_target,
-                COALESCE(SUM(actual_qty), 0) as total_actual
-            ')
-            ->first();
+        $dailyOperatorSummaries = \App\Services\DailyKpiService::getOperatorDailySummaryForDate($date);
+
+        $dailyStats = (object) [
+            'total_target' => (int) $dailyOperatorSummaries->sum('total_target_qty'),
+            'total_actual' => (int) $dailyOperatorSummaries->sum('total_actual_qty'),
+        ];
 
         // Calculate Efficiency safely
         $efficiency = $dailyStats->total_target > 0
             ? ($dailyStats->total_actual / $dailyStats->total_target) * 100
             : 0;
 
-        // Overall KPI (Average of all operators - from Raw Logs)
-        // Logic: (Sum Actual / Sum Target) per operator, then average
-        $operatorKpis = \App\Models\ProductionLog::where('production_date', $date)
-            ->selectRaw('operator_code, (SUM(actual_qty) / NULLIF(SUM(target_qty), 0)) * 100 as kpi')
-            ->groupBy('operator_code')
-            ->get();
-
-        $overallKpi = $operatorKpis->avg('kpi') ?? 0;
+        // Overall KPI (Average of all operators' Phase 1 daily KPI)
+        $overallKpi = $dailyOperatorSummaries->avg('kpi_percent') ?? 0;
 
         /*
         |--------------------------------------------------------------------------
@@ -61,11 +55,14 @@ class DashboardController extends Controller
             ->values()
             ->toArray();
 
-        $weeklyProduction = \App\Models\ProductionLog::selectRaw('production_date as kpi_date, SUM(actual_qty) as total_actual, SUM(target_qty) as total_target')
-            ->whereIn('production_date', $activeDates)
-            ->groupBy('production_date')
-            ->orderBy('production_date')
-            ->get();
+        $weeklyProduction = collect($activeDates)->map(function (string $d) {
+            $summaries = \App\Services\DailyKpiService::getOperatorDailySummaryForDate($d);
+            return (object) [
+                'kpi_date' => $d,
+                'total_actual' => (int) $summaries->sum('total_actual_qty'),
+                'total_target' => (int) $summaries->sum('total_target_qty'),
+            ];
+        });
 
         // B. Production by Process (Last 7 Active Days)
         $activeDepartment = session('selected_department_code', auth()->user()->department_code);
@@ -113,27 +110,51 @@ class DashboardController extends Controller
             ->limit(5)
             ->get();
 
-        // D. Top 3 Operators (Monthly Average - from Raw Logs)
-        $topOperators = \App\Models\ProductionLog::selectRaw('operator_code, (SUM(actual_qty) / NULLIF(SUM(target_qty), 0)) * 100 as kpi_percent')
-            ->whereBetween('production_date', [$monthStart, $monthEnd])
-            ->groupBy('operator_code')
-            ->orderByDesc('kpi_percent')
-            ->limit(3)
-            ->get();
+        // D & E. Top 3 & Low Performing Operators (Monthly Phase 1 Aggregate)
+        $hasMonthlyKpi = \App\Models\DailyKpiOperator::whereBetween('kpi_date', [$monthStart, $monthEnd])->exists();
 
-        // Map Operator Names found in Mirror
+        if ($hasMonthlyKpi) {
+            $topOperators = \App\Models\DailyKpiOperator::selectRaw('operator_code, (SUM(total_actual_qty) / NULLIF(SUM(total_target_qty), 0)) * 100 as kpi_percent')
+                ->whereBetween('kpi_date', [$monthStart, $monthEnd])
+                ->groupBy('operator_code')
+                ->orderByDesc('kpi_percent')
+                ->limit(3)
+                ->get();
+
+            $lowOperators = \App\Models\DailyKpiOperator::selectRaw('operator_code, (SUM(total_actual_qty) / NULLIF(SUM(total_target_qty), 0)) * 100 as kpi_percent')
+                ->whereBetween('kpi_date', [$monthStart, $monthEnd])
+                ->groupBy('operator_code')
+                ->having('kpi_percent', '<', 90)
+                ->orderBy('kpi_percent')
+                ->limit(3)
+                ->get();
+        } else {
+            $monthDates = \App\Models\ProductionLog::whereBetween('production_date', [$monthStart, $monthEnd])
+                ->distinct()
+                ->pluck('production_date');
+
+            $monthlyOpTotals = [];
+            foreach ($monthDates as $md) {
+                foreach (\App\Services\DailyKpiService::getOperatorDailySummaryForDate($md) as $row) {
+                    $op = $row['operator_code'];
+                    if (! isset($monthlyOpTotals[$op])) {
+                        $monthlyOpTotals[$op] = ['actual' => 0, 'target' => 0];
+                    }
+                    $monthlyOpTotals[$op]['actual'] += $row['total_actual_qty'];
+                    $monthlyOpTotals[$op]['target'] += $row['total_target_qty'];
+                }
+            }
+
+            $monthlyOpRows = collect($monthlyOpTotals)->map(function ($totals, $op) {
+                $pct = $totals['target'] > 0 ? round(($totals['actual'] / $totals['target']) * 100, 2) : 0;
+                return (object) ['operator_code' => $op, 'kpi_percent' => $pct];
+            })->values();
+
+            $topOperators = $monthlyOpRows->sortByDesc('kpi_percent')->take(3)->values();
+            $lowOperators = $monthlyOpRows->filter(fn ($r) => $r->kpi_percent < 90)->sortBy('kpi_percent')->take(3)->values();
+        }
+
         $operatorCodes = $topOperators->pluck('operator_code');
-        // Merge with Low performing codes later or query separate?
-        // Query separate to ensure we have names for both lists
-
-        // E. Low Performing Operators (Monthly Average < 90% - from Raw Logs)
-        $lowOperators = \App\Models\ProductionLog::selectRaw('operator_code, (SUM(actual_qty) / NULLIF(SUM(target_qty), 0)) * 100 as kpi_percent')
-            ->whereBetween('production_date', [$monthStart, $monthEnd])
-            ->groupBy('operator_code')
-            ->having('kpi_percent', '<', 90)
-            ->orderBy('kpi_percent')
-            ->limit(3)
-            ->get();
 
         // Combine codes to fetch names in one go
         $allOpCodes = $operatorCodes->merge($lowOperators->pluck('operator_code'))->unique();

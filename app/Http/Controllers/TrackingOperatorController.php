@@ -98,7 +98,7 @@ class TrackingOperatorController extends Controller
         /**
          * Detail aktivitas produksi (FACT LOG)
          */
-        $activities = ProductionLog::with(['machine', 'item'])
+        $activities = ProductionLog::with(['machine', 'item', 'productionClaim'])
             ->where('operator_code', $operatorCode)
             ->where('production_date', $date)
             ->orderBy('time_start')
@@ -132,7 +132,7 @@ class TrackingOperatorController extends Controller
         }
 
         // ─── Detail baris produksi ───────────────────────────────────────────
-        $query = ProductionLog::with(['machine', 'item', 'operator']);
+        $query = ProductionLog::with(['machine', 'item', 'operator', 'productionClaim']);
         $query->whereBetween('production_date', [$startDate, $endDate]);
 
         if ($operatorCode && $operatorCode !== 'all') {
