@@ -5,16 +5,17 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 
 use App\Models\ProcessTarget;
+use App\Services\ProcessTargetRolloverService;
 
 class SettingController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, ProcessTargetRolloverService $rolloverService)
     {
-        $selectedMonth = $request->get('month', date('n'));
-        $selectedYear = $request->get('year', date('Y'));
+        $selectedMonth = (int) $request->get('month', date('n'));
+        $selectedYear = (int) $request->get('year', date('Y'));
 
-        $currentMonth = date('n');
-        $currentYear = date('Y');
+        $currentMonth = (int) date('n');
+        $currentYear = (int) date('Y');
 
         // Check if the selected month is in the past
         $isLocked = false;
@@ -31,37 +32,16 @@ class SettingController extends Controller
             ->orderBy('process_name')
             ->get();
 
-        $activeDepartment = session('selected_department_code', auth()->user()->department_code);
+        // Self-healing rollover ONLY for unlocked current/future Netto departments
+        if ($targets->isEmpty() && ! $isLocked && $activeDepartment && str_starts_with($activeDepartment, '403.')) {
+            $result = $rolloverService->rolloverDepartment($activeDepartment, $selectedYear, $selectedMonth, false);
 
-        // Auto-copy targets from previous month if empty for the selected month
-        if ($targets->isEmpty() && !$isLocked && str_starts_with($activeDepartment, '403.')) {
-            $previousMonth = $selectedMonth == 1 ? 12 : $selectedMonth - 1;
-            $previousYear = $selectedMonth == 1 ? $selectedYear - 1 : $selectedYear;
-
-            $previousTargets = ProcessTarget::where('month', $previousMonth)
-                ->where('year', $previousYear)
-                ->get();
-
-            if ($previousTargets->isNotEmpty()) {
-                foreach ($previousTargets as $pt) {
-                    ProcessTarget::create([
-                        'department_code' => $pt->department_code,
-                        'process_name' => $pt->process_name,
-                        'month' => $selectedMonth,
-                        'year' => $selectedYear,
-                        'target_qty' => $pt->target_qty
-                    ]);
-                }
-
-                // Re-fetch after copy
+            if ($result['created_count'] > 0) {
                 $targets = ProcessTarget::where('month', $selectedMonth)
                     ->where('year', $selectedYear)
+                    ->where('department_code', $activeDepartment)
                     ->orderBy('process_name')
                     ->get();
-            } else {
-                // If completely empty (e.g., first time), run the seeder manually for the selected month?
-                // For simplicity, if we seeded the current month, we just instruct admin to fill it. 
-                // Alternatively, we could auto-seed using the same logic from the Seeder if it's completely empty.
             }
         }
 

@@ -22,16 +22,16 @@
         <div class="flex flex-col gap-3">
             @foreach($dates as $row)
                 <a href="{{ route('daily_report.operator.show', $row->production_date) }}"
-                    class="group bg-white rounded-xl border border-gray-200 p-4 shadow-sm hover:shadow-md hover:border-emerald-400 transition-all duration-200 flex items-center justify-between">
+                    class="group bg-white rounded-xl border border-gray-200 p-4 shadow-sm hover:shadow-md hover:border-emerald-400 transition-all duration-200 flex flex-col md:flex-row md:items-center justify-between gap-4">
 
-                    <div class="flex items-center gap-4">
+                    <div class="flex items-center gap-3 sm:gap-4 min-w-0">
                         <div
                             class="flex items-center justify-center w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 group-hover:bg-emerald-600 group-hover:text-white transition-colors shrink-0">
                             <span
                                 class="text-xs font-bold uppercase">{{ \Carbon\Carbon::parse($row->production_date)->locale('id')->isoFormat('MMM') }}</span>
                         </div>
-                        <div>
-                            <h3 class="text-lg font-bold text-gray-800 group-hover:text-emerald-700">
+                        <div class="min-w-0">
+                            <h3 class="text-base sm:text-lg font-bold text-gray-800 group-hover:text-emerald-700 truncate">
                                 {{ \Carbon\Carbon::parse($row->production_date)->locale('id')->isoFormat('dddd, D MMMM Y') }}
                             </h3>
                             <p class="text-xs text-gray-400 font-mono">
@@ -40,45 +40,45 @@
                         </div>
                     </div>
 
-                    <div class="flex items-center gap-6 text-right">
+                    <div class="grid grid-cols-2 sm:flex sm:flex-wrap md:flex-nowrap items-center gap-3 sm:gap-4 md:gap-6 text-left md:text-right w-full md:w-auto pt-3 md:pt-0 border-t md:border-t-0 border-gray-100">
                         {{-- DISTRIBUTION METRICS --}}
                         @if($activeDepartment === '403.1.1')
-                            <div>
+                            <div class="min-w-0">
                                 <p class="text-[10px] text-gray-400 uppercase tracking-wider font-semibold">Total Distribusi</p>
                                 <p class="text-sm font-bold text-gray-800">
                                     {{ number_format($row->distribusi_fl['actual']) }} / {{ number_format($row->distribusi_fl['target']) }}
                                     <span class="text-[10px] font-normal text-gray-500">pcs</span>
                                 </p>
                             </div>
-                            <div class="w-px h-8 bg-gray-100"></div>
+                            <div class="hidden md:block w-px h-8 bg-gray-100"></div>
                         @elseif($activeDepartment === '403.2.1')
-                            <div>
+                            <div class="min-w-0">
                                 <p class="text-[10px] text-gray-400 uppercase tracking-wider font-semibold">Total Distribusi PF</p>
                                 <p class="text-sm font-bold text-gray-800">
                                     {{ number_format($row->distribusi_pf['actual']) }} / {{ number_format($row->distribusi_pf['target']) }}
                                     <span class="text-[10px] font-normal text-gray-500">pcs</span>
                                 </p>
                             </div>
-                            <div class="w-px h-8 bg-gray-100"></div>
-                            <div>
+                            <div class="hidden md:block w-px h-8 bg-gray-100"></div>
+                            <div class="min-w-0">
                                 <p class="text-[10px] text-gray-400 uppercase tracking-wider font-semibold">Total Distribusi FF</p>
                                 <p class="text-sm font-bold text-gray-800">
                                     {{ number_format($row->distribusi_ff['actual']) }} / {{ number_format($row->distribusi_ff['target']) }}
                                     <span class="text-[10px] font-normal text-gray-500">pcs</span>
                                 </p>
                             </div>
-                            <div class="w-px h-8 bg-gray-100"></div>
+                            <div class="hidden md:block w-px h-8 bg-gray-100"></div>
                         @endif
 
-                        <div>
+                        <div class="min-w-0">
                             <p class="text-[10px] text-gray-400 uppercase tracking-wider font-semibold">Total Output</p>
                             <p class="text-sm font-bold text-gray-800">
                                 {{ number_format($row->total_qty) }} / {{ number_format($row->total_target) }}
                                 <span class="text-[10px] font-normal text-gray-500">pcs</span>
                             </p>
                         </div>
-                        <div class="w-px h-8 bg-gray-100"></div>
-                        <div>
+                        <div class="hidden md:block w-px h-8 bg-gray-100"></div>
+                        <div class="min-w-0">
                             <p class="text-[10px] text-gray-400 uppercase tracking-wider font-semibold">Rata-rata KPI</p>
                             @php
                                 $kpiClass = 'text-red-600';
@@ -90,31 +90,31 @@
                             <p class="text-sm font-bold {{ $kpiClass }}">{{ number_format($row->avg_kpi, 2) }}%</p>
                         </div>
 
-                        {{-- LOCK ICON --}}
-                        <div class="px-3 cursor-pointer z-10" onclick="toggleLock(event, '{{ $row->production_date }}')"
-                            title="{{ $row->is_locked ? 'Locked (Click to Unlock)' : 'Unlocked (Click to Lock)' }}">
-                            @if($row->is_locked)
-                                <!-- Green Locked (Closed Solid) -->
-                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
-                                    class="w-6 h-6 text-green-600 hover:text-green-700 transition-colors">
-                                    <path fill-rule="evenodd"
-                                        d="M12 1.5a5.25 5.25 0 00-5.25 5.25v3a3 3 0 00-3 3v6.75a3 3 0 003 3h10.5a3 3 0 003-3v-6.75a3 3 0 00-3-3v-3c0-2.9-2.35-5.25-5.25-5.25zm3.75 8.25v-3a3.75 3.75 0 10-7.5 0v3h7.5z"
-                                        clip-rule="evenodd" />
+                        {{-- LOCK ICON + CHEVRON --}}
+                        <div class="col-span-2 sm:col-span-1 flex items-center justify-end gap-2 ml-auto">
+                            <div class="min-w-[44px] min-h-[44px] flex items-center justify-center cursor-pointer z-10 rounded-lg hover:bg-gray-50" onclick="toggleLock(event, '{{ $row->production_date }}')"
+                                title="{{ $row->is_locked ? 'Locked (Click to Unlock)' : 'Unlocked (Click to Lock)' }}">
+                                @if($row->is_locked)
+                                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor"
+                                        class="w-6 h-6 text-green-600 hover:text-green-700 transition-colors">
+                                        <path fill-rule="evenodd"
+                                            d="M12 1.5a5.25 5.25 0 00-5.25 5.25v3a3 3 0 00-3 3v6.75a3 3 0 003 3h10.5a3 3 0 003-3v-6.75a3 3 0 00-3-3v-3c0-2.9-2.35-5.25-5.25-5.25zm3.75 8.25v-3a3.75 3.75 0 10-7.5 0v3h7.5z"
+                                            clip-rule="evenodd" />
+                                    </svg>
+                                @else
+                                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
+                                        stroke="currentColor" class="w-6 h-6 text-gray-400 hover:text-gray-600 transition-colors">
+                                        <path stroke-linecap="round" stroke-linejoin="round"
+                                            d="M13.5 10.5V6.75a4.5 4.5 0 119 0v3.75M3.75 21.75h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H3.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
+                                    </svg>
+                                @endif
+                            </div>
+                            <div class="pl-1 md:pl-3">
+                                <svg class="w-5 h-5 text-gray-300 group-hover:text-emerald-500 transition-colors" fill="none"
+                                    stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
                                 </svg>
-                            @else
-                                <!-- Gray Unlocked (Open Outline) -->
-                                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5"
-                                    stroke="currentColor" class="w-6 h-6 text-gray-400 hover:text-gray-600 transition-colors">
-                                    <path stroke-linecap="round" stroke-linejoin="round"
-                                        d="M13.5 10.5V6.75a4.5 4.5 0 119 0v3.75M3.75 21.75h10.5a2.25 2.25 0 002.25-2.25v-6.75a2.25 2.25 0 00-2.25-2.25H3.75a2.25 2.25 0 00-2.25 2.25v6.75a2.25 2.25 0 002.25 2.25z" />
-                                </svg>
-                            @endif
-                        </div>
-                        <div class="pl-4">
-                            <svg class="w-5 h-5 text-gray-300 group-hover:text-emerald-500 transition-colors" fill="none"
-                                stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path>
-                            </svg>
+                            </div>
                         </div>
                     </div>
 

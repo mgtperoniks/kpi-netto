@@ -35,9 +35,19 @@ class ProductionController extends Controller
             ->orderBy('process_name')
             ->get();
 
+        $nettoOperators = MdOperatorMirror::withoutGlobalScope(\App\Models\Scopes\DepartmentScope::class)
+            ->where('status', 'active')
+            ->when(str_starts_with((string) $activeDepartment, '403.'), function ($q) {
+                $q->where('department_code', 'like', '403.%');
+            })
+            ->orderBy('employment_seq')
+            ->orderBy('name')
+            ->get(['code', 'name']);
+
         return view('production.input', [
             'machines' => $machines,
             'processTargets' => $processTargets,
+            'nettoOperators' => $nettoOperators,
         ]);
     }
 

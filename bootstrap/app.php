@@ -28,6 +28,12 @@ return Application::configure(basePath: dirname(__DIR__))
         $schedule->command('pull:master-operators')->everyTenMinutes()->withoutOverlapping();
         $schedule->command('pull:master-machines')->everyFiveMinutes()->withoutOverlapping();
         $schedule->command('pull:master-heat-numbers')->everyTenMinutes()->withoutOverlapping();
+
+        // MONTHLY PROCESS TARGET ROLLOVER (Setiap tanggal 1 pukul 00:10 WIB)
+        $schedule->command('targets:rollover')
+            ->monthlyOn(1, '00:10')
+            ->timezone('Asia/Jakarta')
+            ->withoutOverlapping();
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //

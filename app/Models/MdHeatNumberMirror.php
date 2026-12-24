@@ -7,14 +7,12 @@ use Illuminate\Database\Eloquent\Model;
 class MdHeatNumberMirror extends Model
 {
     protected $table = 'md_heat_numbers_mirror';
-    // protected $primaryKey = 'heat_number'; // Default is 'id'
-    // public $incrementing = false; // Default is true
-    // protected $keyType = 'string'; // Default is int
-    public $timestamps = false;
 
     protected $fillable = [
+        'traveler_number',
         'heat_number',
         'kode_produksi',
+        'heat_date',
         'item_code',
         'item_name',
         'size',
@@ -27,6 +25,7 @@ class MdHeatNumberMirror extends Model
     ];
 
     protected $casts = [
+        'heat_date' => 'date',
         'source_updated_at' => 'datetime',
         'last_sync_at' => 'datetime',
         'cor_qty' => 'integer',

@@ -1,11 +1,19 @@
-<aside class="w-64 sticky top-0 h-screen bg-[#064e3b] text-white flex flex-col overflow-y-auto scrollbar-thin"
+<aside
+    class="fixed inset-y-0 left-0 z-50 w-64 bg-[#064e3b] text-white flex flex-col overflow-y-auto scrollbar-thin transform transition-transform duration-200 ease-out md:sticky md:top-0 md:h-screen md:translate-x-0 shrink-0"
+    :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'"
     style="scrollbar-width:thin;scrollbar-color:rgba(255,255,255,0.15) transparent">
-    <div class="h-16 flex items-center px-6 border-b border-white/10 shrink-0">
-        <span class="material-icons-round text-2xl mr-2 text-emerald-400">content_cut</span>
-        <div>
-            <h1 class="font-bold text-lg tracking-wide">KPI Netto</h1>
-            <p class="text-[10px] text-emerald-200 uppercase tracking-wider">Tracking System</p>
+    <div class="h-16 flex items-center justify-between px-4 sm:px-6 border-b border-white/10 shrink-0">
+        <div class="flex items-center min-w-0">
+            <span class="material-icons-round text-2xl mr-2 text-emerald-400">content_cut</span>
+            <div class="truncate">
+                <h1 class="font-bold text-lg tracking-wide">KPI Netto</h1>
+                <p class="text-[10px] text-emerald-200 uppercase tracking-wider">Tracking System</p>
+            </div>
         </div>
+        <button type="button" @click="sidebarOpen = false" aria-label="Tutup Menu"
+            class="md:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-emerald-200 hover:text-white hover:bg-white/10 transition-colors">
+            <span class="material-icons-round text-2xl">close</span>
+        </button>
     </div>
 
     {{-- User Profile Section - Moved to Top for better UX --}}
@@ -108,7 +116,7 @@
         </script>
     @endif
 
-    <nav class="flex-1 py-6 px-3 space-y-1 text-sm">
+    <nav @click="if ($event.target.closest('a')) sidebarOpen = false" class="flex-1 py-6 px-3 space-y-1 text-sm">
 
         <p class="px-3 text-[10px] font-semibold text-emerald-300 uppercase tracking-wider mb-2">Menu Utama</p>
 

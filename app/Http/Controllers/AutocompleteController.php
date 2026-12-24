@@ -6,9 +6,40 @@ use Illuminate\Http\Request;
 use App\Models\MdItemMirror;
 use App\Models\MdOperatorMirror;
 use App\Models\MdMachineMirror;
+use App\Services\Integration\KitirResolverService;
+use App\Services\ProductionClaimService;
 
 class AutocompleteController extends Controller
 {
+    public function __construct(
+        protected KitirResolverService $kitirResolver,
+        protected ProductionClaimService $claimService
+    ) {
+    }
+
+    /**
+     * Resolve Traveler Number (QR / Manual Kitir Code) via local mirror.
+     */
+    public function resolveKtr(Request $request)
+    {
+        $code = $request->get('code') ?? $request->get('ktr') ?? '';
+        $result = $this->kitirResolver->resolve((string) $code);
+
+        if (! ($result['success'] ?? false)) {
+            $statusCode = match ($result['error_code'] ?? '') {
+                'INACTIVE', 'INCOMPLETE_DATA' => 422,
+                'EMPTY_CODE' => 400,
+                'NOT_FOUND' => 404,
+                default => 500,
+            };
+
+            return response()->json($result, $statusCode);
+        }
+
+        $result['claim_summary'] = $this->claimService->getClaimSummaryForKitir($result['data']['traveler_number']);
+
+        return response()->json($result);
+    }
     /**
      * Search Items
      * Returns JSON list of items matching the query.
