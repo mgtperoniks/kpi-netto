@@ -21,6 +21,36 @@ class ProductionClaimService
     }
 
     /**
+     * Resolve active department strictly from RBAC & authorized session context (never from request payload).
+     * - Admin / SPV: always locked to $actor->department_code (ignores session).
+     * - Direktur / MR / Manager: uses session('selected_department_code') only if in allowed departments; 'all' returns null.
+     */
+    public function resolveActiveDepartment(User $actor): ?string
+    {
+        $role = strtolower(trim((string) ($actor->role ?? '')));
+
+        if (in_array($role, ['direktur', 'mr', 'manager'], true)) {
+            $sessionDept = session('selected_department_code');
+            if ($sessionDept === null) {
+                return null;
+            }
+
+            $cleanSessionDept = trim((string) $sessionDept);
+            if ($cleanSessionDept === '' || strtolower($cleanSessionDept) === 'all') {
+                return null;
+            }
+
+            $allowed = \App\Http\Controllers\ContextSwitcherController::getAllowedDepartmentCodesForUser($actor);
+
+            return in_array($cleanSessionDept, $allowed, true) ? $cleanSessionDept : null;
+        }
+
+        $userDept = trim((string) ($actor->department_code ?? ''));
+
+        return $userDept === '' ? null : $userDept;
+    }
+
+    /**
      * RBAC check for creating, correcting, or cancelling claims.
      */
     public function canMutateClaims(User $user): bool
@@ -57,13 +87,16 @@ class ProductionClaimService
             ]);
         }
 
+        $activeDept = $this->resolveActiveDepartment($actor);
         $cleanKtr = strtoupper(trim((string) $data['traveler_number']));
-        $resolved = $this->kitirResolver->resolve($cleanKtr);
+        $resolved = $this->kitirResolver->resolve($cleanKtr, $activeDept);
         if (! ($resolved['success'] ?? false)) {
             throw ValidationException::withMessages([
                 'traveler_number' => $resolved['message'] ?? 'Kitir tidak valid.',
             ]);
         }
+
+        $expectedDept = $this->kitirResolver->expectedDepartmentForKitir($cleanKtr);
 
         $operator = MdOperatorMirror::withoutGlobalScope(DepartmentScope::class)
             ->where('code', trim((string) $data['operator_code']))
@@ -80,6 +113,12 @@ class ProductionClaimService
         if (! $processTarget) {
             throw ValidationException::withMessages([
                 'process_id' => 'Proses Netto tidak ditemukan.',
+            ]);
+        }
+
+        if ($processTarget->department_code !== $expectedDept || $processTarget->department_code !== $activeDept) {
+            throw ValidationException::withMessages([
+                'process_id' => "Proses {$processTarget->process_name} ({$processTarget->department_code}) tidak sesuai dengan jalur kitir {$cleanKtr} ({$expectedDept}).",
             ]);
         }
 
@@ -104,8 +143,6 @@ class ProductionClaimService
 
         $rejectReason = isset($data['reject_reason']) ? trim((string) $data['reject_reason']) : null;
         $rejectReason = $rejectReason === '' ? null : $rejectReason;
-
-        $activeDept = session('selected_department_code', $actor->department_code) ?: $processTarget->department_code;
 
         return DB::transaction(function () use (
             $idempotencyKey,
@@ -226,6 +263,14 @@ class ProductionClaimService
         if ($claim->status !== 'submitted') {
             throw ValidationException::withMessages([
                 'status' => "Hanya claim berstatus 'submitted' yang dapat dikoreksi (status saat ini: {$claim->status}).",
+            ]);
+        }
+
+        $activeDept = $this->resolveActiveDepartment($actor);
+        $expectedDept = $this->kitirResolver->expectedDepartmentForKitir((string) $claim->traveler_number);
+        if ($activeDept === null || $expectedDept === null || $activeDept !== $expectedDept || $claim->department_code !== $expectedDept) {
+            throw ValidationException::withMessages([
+                'traveler_number' => "Claim ({$claim->traveler_number}) tidak sesuai dengan konteks departemen aktif.",
             ]);
         }
 
@@ -388,11 +433,25 @@ class ProductionClaimService
             ]);
         }
 
-        return DB::transaction(function () use ($claim, $cleanReason, $actor, $ipAddress) {
+        $activeDept = $this->resolveActiveDepartment($actor);
+
+        return DB::transaction(function () use ($claim, $cleanReason, $actor, $activeDept, $ipAddress) {
+            // Consistent lock ordering: MdHeatNumberMirror -> ProductionClaim
+            \App\Models\MdHeatNumberMirror::where('traveler_number', $claim->traveler_number)
+                ->lockForUpdate()
+                ->first();
+
             $lockedClaim = ProductionClaim::withoutGlobalScopes()
                 ->where('id', $claim->id)
                 ->lockForUpdate()
                 ->firstOrFail();
+
+            $expectedDept = $this->kitirResolver->expectedDepartmentForKitir((string) $lockedClaim->traveler_number);
+            if ($activeDept === null || $expectedDept === null || $activeDept !== $expectedDept || $lockedClaim->department_code !== $expectedDept) {
+                throw ValidationException::withMessages([
+                    'traveler_number' => "Claim ({$lockedClaim->traveler_number}) tidak sesuai dengan konteks departemen aktif.",
+                ]);
+            }
 
             if ($lockedClaim->status !== 'submitted') {
                 throw ValidationException::withMessages([
@@ -426,17 +485,30 @@ class ProductionClaimService
     }
 
     /**
-     * Get claim history and per-process active totals for a traveler_number.
+     * Get claim history and per-process active totals for a traveler_number,
+     * scoped to the expected department if activeDepartment is provided.
      */
-    public function getClaimSummaryForKitir(string $travelerNumber): array
+    public function getClaimSummaryForKitir(string $travelerNumber, ?string $activeDepartment = null): array
     {
         $cleanKtr = strtoupper(trim($travelerNumber));
+        $expectedDept = $this->kitirResolver->expectedDepartmentForKitir($cleanKtr);
 
-        $claims = ProductionClaim::withoutGlobalScopes()
+        if ($activeDepartment !== null && ($expectedDept === null || trim($activeDepartment) !== $expectedDept)) {
+            return [
+                'per_process_totals' => [],
+                'history' => [],
+            ];
+        }
+
+        $query = ProductionClaim::withoutGlobalScopes()
             ->with('operator')
-            ->where('traveler_number', $cleanKtr)
-            ->orderByDesc('id')
-            ->get();
+            ->where('traveler_number', $cleanKtr);
+
+        if ($expectedDept !== null) {
+            $query->where('department_code', $expectedDept);
+        }
+
+        $claims = $query->orderByDesc('id')->get();
 
         $perProcessTotals = [];
         foreach ($claims as $c) {

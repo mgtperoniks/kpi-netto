@@ -23,11 +23,12 @@ class AutocompleteController extends Controller
     public function resolveKtr(Request $request)
     {
         $code = $request->get('code') ?? $request->get('ktr') ?? '';
-        $result = $this->kitirResolver->resolve((string) $code);
+        $activeDepartment = $this->claimService->resolveActiveDepartment($request->user());
+        $result = $this->kitirResolver->resolve((string) $code, $activeDepartment);
 
         if (! ($result['success'] ?? false)) {
             $statusCode = match ($result['error_code'] ?? '') {
-                'INACTIVE', 'INCOMPLETE_DATA' => 422,
+                'INACTIVE', 'INCOMPLETE_DATA', 'OUT_OF_SCOPE', 'DEPARTMENT_CONTEXT_REQUIRED' => 422,
                 'EMPTY_CODE' => 400,
                 'NOT_FOUND' => 404,
                 default => 500,
@@ -36,7 +37,10 @@ class AutocompleteController extends Controller
             return response()->json($result, $statusCode);
         }
 
-        $result['claim_summary'] = $this->claimService->getClaimSummaryForKitir($result['data']['traveler_number']);
+        $result['claim_summary'] = $this->claimService->getClaimSummaryForKitir(
+            $result['data']['traveler_number'],
+            $activeDepartment
+        );
 
         return response()->json($result);
     }

@@ -8,11 +8,32 @@ use Throwable;
 
 class KitirResolverService
 {
+    public const KTR_DEPARTMENT_MAP = [
+        'PFKTR-' => '403.2.1',
+        'KTR-' => '403.1.1',
+    ];
+
+    /**
+     * Resolve expected Netto department code from traveler_number prefix.
+     */
+    public function expectedDepartmentForKitir(string $travelerNumber): ?string
+    {
+        $upper = strtoupper(trim($travelerNumber));
+
+        foreach (self::KTR_DEPARTMENT_MAP as $prefix => $dept) {
+            if (str_starts_with($upper, $prefix)) {
+                return $dept;
+            }
+        }
+
+        return null;
+    }
+
     /**
      * Resolve traveler_number (QR / manual kitir code) from local mirror md_heat_numbers_mirror.
-     * Uses traveler_number strictly as the sole primary identifier.
+     * Uses traveler_number strictly as the sole primary identifier and enforces KTR/PFKTR route rules.
      */
-    public function resolve(string $code): array
+    public function resolve(string $code, ?string $activeDepartment = null): array
     {
         $cleanKtr = strtoupper(trim($code));
 
@@ -24,6 +45,8 @@ class KitirResolverService
             ];
         }
 
+        $expectedDepartment = $this->expectedDepartmentForKitir($cleanKtr);
+
         try {
             $row = MdHeatNumberMirror::where('traveler_number', $cleanKtr)->first();
 
@@ -32,6 +55,33 @@ class KitirResolverService
                     'success' => false,
                     'error_code' => 'NOT_FOUND',
                     'message' => "Kitir ({$cleanKtr}) tidak ditemukan di Master Data.",
+                ];
+            }
+
+            if ($expectedDepartment === null) {
+                return [
+                    'success' => false,
+                    'error_code' => 'OUT_OF_SCOPE',
+                    'message' => "Kitir ({$cleanKtr}) tidak termasuk jalur KTR (403.1.1) atau PFKTR (403.2.1).",
+                ];
+            }
+
+            $cleanDept = $activeDepartment !== null ? trim($activeDepartment) : '';
+            if ($cleanDept === '' || strtolower($cleanDept) === 'all') {
+                return [
+                    'success' => false,
+                    'error_code' => 'DEPARTMENT_CONTEXT_REQUIRED',
+                    'message' => 'Konteks departemen aktif tidak tersedia. Pilih departemen Netto (403.1.1 atau 403.2.1) terlebih dahulu.',
+                ];
+            }
+
+            if ($cleanDept !== $expectedDepartment) {
+                $routeLabel = $expectedDepartment === '403.1.1' ? 'Netto Flange (403.1.1)' : 'Netto Fitting (403.2.1)';
+
+                return [
+                    'success' => false,
+                    'error_code' => 'OUT_OF_SCOPE',
+                    'message' => "Kitir ({$cleanKtr}) hanya berlaku untuk {$routeLabel}, tidak dapat digunakan pada departemen {$cleanDept}.",
                 ];
             }
 

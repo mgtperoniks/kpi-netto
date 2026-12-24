@@ -14,14 +14,34 @@ class ManualSyncController extends Controller
      */
     public function sync(Request $request)
     {
-        // Handle Department Context Switch for Manager/Director
+        // Handle Department Context Switch for authorized roles only
         if ($request->has('department_context')) {
-            $context = $request->get('department_context');
-            if ($context === 'ALL') {
-                session()->forget('selected_department_code');
-            } else {
-                session(['selected_department_code' => $context]);
+            $user = $request->user();
+            $context = trim((string) $request->input('department_context', ''));
+
+            if (! ContextSwitcherController::isContextSwitcher($user)) {
+                if ($request->expectsJson()) {
+                    return response()->json(['error' => 'Unauthorized'], 403);
+                }
+                abort(403, 'Unauthorized');
             }
+
+            if (strtoupper($context) === 'ALL') {
+                session()->forget('selected_department_code');
+
+                return back()->with('info', 'Switched to department: ALL');
+            }
+
+            $allowedDepartments = ContextSwitcherController::getAllowedDepartmentCodesForUser($user);
+            if ($context === '' || ! in_array($context, $allowedDepartments, true)) {
+                if ($request->expectsJson()) {
+                    return response()->json(['error' => 'Departemen tidak diizinkan.'], 403);
+                }
+                abort(403, 'Departemen tidak diizinkan.');
+            }
+
+            session(['selected_department_code' => $context]);
+
             return back()->with('info', 'Switched to department: ' . $context);
         }
 

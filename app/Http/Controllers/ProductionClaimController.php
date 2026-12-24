@@ -25,8 +25,22 @@ class ProductionClaimController extends Controller
             ]);
         }
 
+        $activeDept = $this->claimService->resolveActiveDepartment($request->user());
+        $kitirResolver = app(\App\Services\Integration\KitirResolverService::class);
+        $expectedDept = $kitirResolver->expectedDepartmentForKitir($travelerNumber);
+
+        if ($activeDept === null || $expectedDept === null || $activeDept !== $expectedDept) {
+            return response()->json([
+                'success' => false,
+                'error_code' => 'OUT_OF_SCOPE',
+                'message' => 'Kitir tidak sesuai dengan departemen aktif.',
+                'per_process_totals' => [],
+                'history' => [],
+            ], 422);
+        }
+
         return response()->json(
-            $this->claimService->getClaimSummaryForKitir($travelerNumber)
+            $this->claimService->getClaimSummaryForKitir($travelerNumber, $activeDept)
         );
     }
 

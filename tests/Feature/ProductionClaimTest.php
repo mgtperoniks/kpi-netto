@@ -45,6 +45,7 @@ class ProductionClaimTest extends TestCase
             $table->string('role')->default('admin');
             $table->string('department_code')->nullable();
             $table->string('tim')->nullable();
+            $table->text('additional_department_codes')->nullable();
             $table->timestamps();
         });
 
@@ -53,8 +54,14 @@ class ProductionClaimTest extends TestCase
             $table->id();
             $table->string('code', 20)->unique();
             $table->string('name', 100);
+            $table->string('status', 20)->default('active');
             $table->timestamps();
         });
+
+        \Illuminate\Support\Facades\DB::connection('master')->table('md_departments')->insert([
+            ['code' => '403.1.1', 'name' => 'Netto Flange', 'status' => 'active'],
+            ['code' => '403.2.1', 'name' => 'Netto Fitting', 'status' => 'active'],
+        ]);
 
         Schema::dropIfExists('md_heat_numbers_mirror');
         Schema::create('md_heat_numbers_mirror', function (Blueprint $table) {
@@ -507,18 +514,22 @@ class ProductionClaimTest extends TestCase
         ]);
         $claimId = $createRes->json('claim.id');
 
-        // Correct by MR
-        $corrRes = $this->actingAs($this->mrUser)->putJson(route('production.claims.correct', $claimId), [
-            'actual_ok_qty' => 55,
-            'reject_qty' => 2,
-            'correction_reason' => 'Revisi hasil hitung ulang',
-        ]);
+        // Correct by MR (with active 403.1.1 department context)
+        $corrRes = $this->actingAs($this->mrUser)
+            ->withSession(['selected_department_code' => '403.1.1'])
+            ->putJson(route('production.claims.correct', $claimId), [
+                'actual_ok_qty' => 55,
+                'reject_qty' => 2,
+                'correction_reason' => 'Revisi hasil hitung ulang',
+            ]);
         $corrRes->assertStatus(200)->assertJsonPath('claim.status', 'corrected');
 
         // Cannot cancel a claim that is no longer 'submitted'
-        $this->actingAs($this->mrUser)->postJson(route('production.claims.cancel', $claimId), [
-            'cancel_reason' => 'Coba batalkan',
-        ])->assertStatus(422);
+        $this->actingAs($this->mrUser)
+            ->withSession(['selected_department_code' => '403.1.1'])
+            ->postJson(route('production.claims.cancel', $claimId), [
+                'cancel_reason' => 'Coba batalkan',
+            ])->assertStatus(422);
 
         // Create second submitted claim and cancel it (soft-cancel, no hard delete)
         $create2 = $this->actingAs($this->spvUser)->postJson(route('production.claims.store'), [
@@ -594,14 +605,18 @@ class ProductionClaimTest extends TestCase
             'idempotency_key' => 'key-lock-2',
         ])->assertStatus(422);
 
-        $this->actingAs($this->mrUser)->putJson(route('production.claims.correct', $claimId), [
-            'actual_ok_qty' => 15,
-            'correction_reason' => 'Locked test',
-        ])->assertStatus(422);
+        $this->actingAs($this->mrUser)
+            ->withSession(['selected_department_code' => '403.1.1'])
+            ->putJson(route('production.claims.correct', $claimId), [
+                'actual_ok_qty' => 15,
+                'correction_reason' => 'Locked test',
+            ])->assertStatus(422);
 
-        $this->actingAs($this->mrUser)->postJson(route('production.claims.cancel', $claimId), [
-            'cancel_reason' => 'Locked test',
-        ])->assertStatus(422);
+        $this->actingAs($this->mrUser)
+            ->withSession(['selected_department_code' => '403.1.1'])
+            ->postJson(route('production.claims.cancel', $claimId), [
+                'cancel_reason' => 'Locked test',
+            ])->assertStatus(422);
     }
 
     public function test_mobile_ui_elements_and_legacy_regression_are_intact(): void
@@ -721,5 +736,370 @@ class ProductionClaimTest extends TestCase
         $this->assertSame(50, $claim->actual_ok_qty);
         $this->assertSame('submitted', $claim->status);
         $this->assertSame(1, ClaimAuditLog::where('production_claim_id', $claimId)->count());
+    }
+
+    public function test_ktr_and_pfktr_route_validation_enforced_across_resolver_claims_and_history(): void
+    {
+        $fittingUser = User::create([
+            'name' => 'SPV Fitting',
+            'email' => 'spvfitting@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'admin',
+            'department_code' => '403.2.1',
+        ]);
+
+        $noDeptUser = User::create([
+            'name' => 'No Dept User',
+            'email' => 'nodept@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'admin',
+            'department_code' => null,
+        ]);
+
+        $procFitting = ProcessTarget::create([
+            'department_code' => '403.2.1',
+            'process_name' => 'POTONG PF',
+            'month' => (int) date('n'),
+            'year' => (int) date('Y'),
+            'target_qty' => 500,
+        ]);
+
+        MdHeatNumberMirror::create([
+            'traveler_number' => 'PFKTR-20261224-0001',
+            'heat_number' => 'HN-PF-01',
+            'item_code' => null,
+            'item_name' => 'Elbow 90 Deg Fitting',
+            'cor_qty' => 80,
+            'status' => 'active',
+        ]);
+
+        // 1. KTR in 403.1.1 succeeds; KTR in 403.2.1 rejected (422)
+        $this->actingAs($this->spvUser)
+            ->getJson(route('api.resolve.ktr', ['code' => 'KTR-20261223-0001']))
+            ->assertStatus(200);
+
+        $this->actingAs($fittingUser)
+            ->getJson(route('api.resolve.ktr', ['code' => 'KTR-20261223-0001']))
+            ->assertStatus(422)
+            ->assertJsonPath('error_code', 'OUT_OF_SCOPE');
+
+        // 2. PFKTR (with NULL item_code) in 403.2.1 succeeds; PFKTR in 403.1.1 rejected (422)
+        $this->actingAs($fittingUser)
+            ->getJson(route('api.resolve.ktr', ['code' => 'PFKTR-20261224-0001']))
+            ->assertStatus(200)
+            ->assertJsonPath('data.item_code', null);
+
+        $this->actingAs($this->spvUser)
+            ->getJson(route('api.resolve.ktr', ['code' => 'PFKTR-20261224-0001']))
+            ->assertStatus(422)
+            ->assertJsonPath('error_code', 'OUT_OF_SCOPE');
+
+        // 3. User without department context rejected safely (422)
+        $this->actingAs($noDeptUser)
+            ->getJson(route('api.resolve.ktr', ['code' => 'KTR-20261223-0001']))
+            ->assertStatus(422)
+            ->assertJsonPath('error_code', 'DEPARTMENT_CONTEXT_REQUIRED');
+
+        // 4. Manipulating request department_code or process_id cannot bypass validation
+        $this->actingAs($this->spvUser)->postJson(route('production.claims.store'), [
+            'department_code' => '403.2.1', // spoofed in request
+            'traveler_number' => 'PFKTR-20261224-0001',
+            'production_date' => date('Y-m-d'),
+            'process_id' => $procFitting->id,
+            'operator_code' => 'OP-NT-01',
+            'time_start' => '07:00',
+            'time_end' => '09:00',
+            'actual_ok_qty' => 20,
+            'idempotency_key' => 'key-spoof-1',
+        ])->assertStatus(422);
+
+        $this->actingAs($this->spvUser)->postJson(route('production.claims.store'), [
+            'traveler_number' => 'KTR-20261223-0001',
+            'production_date' => date('Y-m-d'),
+            'process_id' => $procFitting->id, // 403.2.1 process for KTR
+            'operator_code' => 'OP-NT-01',
+            'time_start' => '07:00',
+            'time_end' => '09:00',
+            'actual_ok_qty' => 20,
+            'idempotency_key' => 'key-spoof-2',
+        ])->assertStatus(422);
+
+        // 5. Valid PFKTR claim in 403.2.1 succeeds, and 403.1.1 cannot view its history or correct it
+        $pfClaimId = $this->actingAs($fittingUser)->postJson(route('production.claims.store'), [
+            'traveler_number' => 'PFKTR-20261224-0001',
+            'production_date' => date('Y-m-d'),
+            'process_id' => $procFitting->id,
+            'operator_code' => 'OP-NT-01',
+            'time_start' => '07:00',
+            'time_end' => '09:00',
+            'actual_ok_qty' => 40,
+            'idempotency_key' => 'key-pf-ok-1',
+        ])->assertStatus(201)->json('claim.id');
+
+        $this->actingAs($this->spvUser)
+            ->getJson(route('production.claims.index', ['traveler_number' => 'PFKTR-20261224-0001']))
+            ->assertStatus(422);
+
+        $this->actingAs($this->spvUser)
+            ->putJson(route('production.claims.correct', $pfClaimId), [
+                'actual_ok_qty' => 45,
+                'correction_reason' => 'Cross dept attempt',
+            ])->assertStatus(404); // Blocked by DepartmentScope isolation
+
+        // 6. Resolver never mutates mirror data
+        $this->assertSame(80, MdHeatNumberMirror::where('traveler_number', 'PFKTR-20261224-0001')->value('cor_qty'));
+        $this->assertSame('active', MdHeatNumberMirror::where('traveler_number', 'PFKTR-20261224-0001')->value('status'));
+    }
+
+    public function test_department_context_authorization_hardening(): void
+    {
+        $realSpv = User::create([
+            'name' => 'Real SPV 403.1.1',
+            'email' => 'realspv@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'spv',
+            'department_code' => '403.1.1',
+        ]);
+
+        $manager4031 = User::create([
+            'name' => 'Manager 403.1.1',
+            'email' => 'mgr4031@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'manager',
+            'department_code' => '403.1.1',
+        ]);
+
+        $fittingUser = User::create([
+            'name' => 'SPV Fitting Hardening',
+            'email' => 'spvfit2@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'admin',
+            'department_code' => '403.2.1',
+        ]);
+
+        $procFitting = ProcessTarget::create([
+            'department_code' => '403.2.1',
+            'process_name' => 'POTONG PF',
+            'month' => (int) date('n'),
+            'year' => (int) date('Y'),
+            'target_qty' => 500,
+        ]);
+
+        MdHeatNumberMirror::create([
+            'traveler_number' => 'PFKTR-20261224-0099',
+            'heat_number' => 'HN-PF-99',
+            'item_code' => null,
+            'item_name' => 'Tee Fitting',
+            'cor_qty' => 60,
+            'status' => 'active',
+        ]);
+
+        // 1. SPV 403.1.1 cannot switch department via GET /api/sync?department_context=403.2.1
+        $this->actingAs($realSpv)
+            ->getJson('/api/sync?department_context=403.2.1')
+            ->assertStatus(403);
+        $this->assertNull(session('selected_department_code'));
+
+        // 2. Admin 403.1.1 cannot switch department via POST body /api/sync
+        $this->actingAs($this->spvUser)
+            ->postJson('/api/sync', ['department_context' => '403.2.1'])
+            ->assertStatus(403);
+        $this->assertNull(session('selected_department_code'));
+
+        // Even if session somehow had 403.2.1, Admin/SPV 403.1.1 is locked to $actor->department_code
+        $this->actingAs($this->spvUser)
+            ->withSession(['selected_department_code' => '403.2.1'])
+            ->getJson(route('api.resolve.ktr', ['code' => 'PFKTR-20261224-0099']))
+            ->assertStatus(422)
+            ->assertJsonPath('error_code', 'OUT_OF_SCOPE');
+
+        // 3. Direktur / MR can switch to allowed department (403.2.1) and resolve PFKTR
+        $this->actingAs($this->mrUser)
+            ->postJson(route('api.context.set'), ['department_code' => '403.2.1'])
+            ->assertStatus(200)
+            ->assertJsonPath('selected', '403.2.1');
+
+        $this->actingAs($this->mrUser)
+            ->withSession(['selected_department_code' => '403.2.1'])
+            ->getJson(route('api.resolve.ktr', ['code' => 'PFKTR-20261224-0099']))
+            ->assertStatus(200);
+
+        // MR with 'all' (unset) cannot mutate or resolve without selecting specific department
+        $this->actingAs($this->mrUser)
+            ->postJson(route('api.context.set'), ['department_code' => 'all'])
+            ->assertStatus(200);
+        $this->actingAs($this->mrUser)
+            ->withSession([])
+            ->getJson(route('api.resolve.ktr', ['code' => 'PFKTR-20261224-0099']))
+            ->assertStatus(422)
+            ->assertJsonPath('error_code', 'DEPARTMENT_CONTEXT_REQUIRED');
+
+        // 4 & 5. Manager of 403.1.1 cannot switch to 403.2.1; rejected request does NOT alter session
+        $this->actingAs($manager4031)
+            ->withSession(['selected_department_code' => '403.1.1'])
+            ->postJson(route('api.context.set'), ['department_code' => '403.2.1'])
+            ->assertStatus(403);
+        $this->assertSame('403.1.1', session('selected_department_code'));
+
+        // 6 & 7. Cross-department cancel blocked; same-department cancel succeeds
+        $pfClaimId = $this->actingAs($fittingUser)->postJson(route('production.claims.store'), [
+            'traveler_number' => 'PFKTR-20261224-0099',
+            'production_date' => date('Y-m-d'),
+            'process_id' => $procFitting->id,
+            'operator_code' => 'OP-NT-01',
+            'time_start' => '07:00',
+            'time_end' => '09:00',
+            'actual_ok_qty' => 25,
+            'idempotency_key' => 'key-hardening-1',
+        ])->assertStatus(201)->json('claim.id');
+
+        // MR in 403.1.1 context cannot cancel 403.2.1 claim
+        $this->actingAs($this->mrUser)
+            ->withSession(['selected_department_code' => '403.1.1'])
+            ->postJson(route('production.claims.cancel', $pfClaimId), ['cancel_reason' => 'Cross dept'])
+            ->assertStatus(404);
+
+        // Fitting user in 403.2.1 can cancel their own claim
+        $this->actingAs($fittingUser)
+            ->postJson(route('production.claims.cancel', $pfClaimId), ['cancel_reason' => 'Batal valid'])
+            ->assertStatus(200)
+            ->assertJsonPath('claim.status', 'cancelled');
+    }
+
+    public function test_master_db_failure_fails_closed_on_context_switch_and_claims(): void
+    {
+        // Point master connection to an unreachable MySQL port while keeping auth user in memory
+        $mr = $this->mrUser;
+
+        config(['database.connections.master' => [
+            'driver' => 'mysql',
+            'host' => '127.0.0.1',
+            'port' => '33999',
+            'database' => 'nonexistent_master',
+            'username' => 'invalid',
+            'password' => 'invalid',
+        ]]);
+        \Illuminate\Support\Facades\DB::purge('master');
+
+        // Context switch must fail closed (403) without modifying session
+        $this->actingAs($mr)
+            ->withSession(['selected_department_code' => '403.1.1'])
+            ->postJson(route('api.context.set'), ['department_code' => '403.2.1'])
+            ->assertStatus(403);
+        $this->assertSame('403.1.1', session('selected_department_code'));
+
+        // Claim creation must fail closed (422 DEPARTMENT_CONTEXT_REQUIRED) because allowed departments = []
+        $this->actingAs($mr)
+            ->withSession(['selected_department_code' => '403.1.1'])
+            ->postJson(route('production.claims.store'), [
+                'traveler_number' => 'KTR-20261223-0001',
+                'production_date' => date('Y-m-d'),
+                'process_id' => $this->procBlasting->id,
+                'operator_code' => 'OP-NT-01',
+                'time_start' => '07:00',
+                'time_end' => '09:00',
+                'actual_ok_qty' => 10,
+                'idempotency_key' => 'key-master-fail-1',
+            ])->assertStatus(422);
+    }
+
+    public function test_manager_can_switch_to_allowed_department_but_cannot_mutate_claims(): void
+    {
+        $manager = User::create([
+            'name' => 'Manager Netto',
+            'email' => 'mgrnetto@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'manager',
+            'department_code' => '403.1.1',
+        ]);
+
+        // Manager can switch to allowed department 403.1.1
+        $this->actingAs($manager)
+            ->postJson(route('api.context.set'), ['department_code' => '403.1.1'])
+            ->assertStatus(200)
+            ->assertJsonPath('selected', '403.1.1');
+
+        // Manager MUST still be rejected (403) when attempting to mutate claims
+        $this->actingAs($manager)
+            ->withSession(['selected_department_code' => '403.1.1'])
+            ->postJson(route('production.claims.store'), [
+                'traveler_number' => 'KTR-20261223-0001',
+                'production_date' => date('Y-m-d'),
+                'process_id' => $this->procBlasting->id,
+                'operator_code' => 'OP-NT-01',
+                'time_start' => '07:00',
+                'time_end' => '09:00',
+                'actual_ok_qty' => 10,
+                'idempotency_key' => 'key-mgr-deny-1',
+            ])->assertStatus(403);
+    }
+
+    public function test_guest_cannot_create_correct_or_cancel_claims(): void
+    {
+        $guest = User::create([
+            'name' => 'Guest User',
+            'email' => 'guest@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'guest',
+            'department_code' => '403.1.1',
+        ]);
+
+        $claimId = $this->actingAs($this->spvUser)->postJson(route('production.claims.store'), [
+            'traveler_number' => 'KTR-20261223-0001',
+            'production_date' => date('Y-m-d'),
+            'process_id' => $this->procBlasting->id,
+            'operator_code' => 'OP-NT-01',
+            'time_start' => '07:00',
+            'time_end' => '09:00',
+            'actual_ok_qty' => 20,
+            'idempotency_key' => 'key-guest-setup',
+        ])->assertStatus(201)->json('claim.id');
+
+        $this->actingAs($guest)->postJson(route('production.claims.store'), [
+            'traveler_number' => 'KTR-20261223-0001',
+            'production_date' => date('Y-m-d'),
+            'process_id' => $this->procBlasting->id,
+            'operator_code' => 'OP-NT-01',
+            'time_start' => '09:00',
+            'time_end' => '11:00',
+            'actual_ok_qty' => 10,
+            'idempotency_key' => 'key-guest-1',
+        ])->assertStatus(403);
+
+        $this->actingAs($guest)->putJson(route('production.claims.correct', $claimId), [
+            'actual_ok_qty' => 25,
+            'correction_reason' => 'Guest attempt',
+        ])->assertStatus(403);
+
+        $this->actingAs($guest)->postJson(route('production.claims.cancel', $claimId), [
+            'cancel_reason' => 'Guest attempt',
+        ])->assertStatus(403);
+    }
+
+    public function test_monitoring_works_with_all_context_while_claims_remain_blocked(): void
+    {
+        // Reset context to 'all'
+        $this->actingAs($this->mrUser)
+            ->postJson(route('api.context.set'), ['department_code' => 'all'])
+            ->assertStatus(200)
+            ->assertJsonPath('selected', 'all');
+
+        // Monitoring endpoints remain functional (200 OK)
+        $this->actingAs($this->mrUser)->withSession([])->get(route('dashboard'))->assertStatus(200);
+        $this->actingAs($this->mrUser)->withSession([])->get(route('leaderboard.index'))->assertStatus(200);
+
+        // Production Claim mutation remains blocked (422) when context is 'all'
+        $this->actingAs($this->mrUser)
+            ->withSession([])
+            ->postJson(route('production.claims.store'), [
+                'traveler_number' => 'KTR-20261223-0001',
+                'production_date' => date('Y-m-d'),
+                'process_id' => $this->procBlasting->id,
+                'operator_code' => 'OP-NT-01',
+                'time_start' => '07:00',
+                'time_end' => '09:00',
+                'actual_ok_qty' => 10,
+                'idempotency_key' => 'key-all-block-1',
+            ])->assertStatus(422);
     }
 }

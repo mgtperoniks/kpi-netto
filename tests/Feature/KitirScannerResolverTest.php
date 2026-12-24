@@ -264,7 +264,15 @@ class KitirScannerResolverTest extends TestCase
                 ],
             ]);
 
-        $pfktrRes = $this->actingAs($this->nettoUser)
+        $fittingUser = User::create([
+            'name' => 'SPV Netto Fitting',
+            'email' => 'spvfitting@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'admin',
+            'department_code' => '403.2.1',
+        ]);
+
+        $pfktrRes = $this->actingAs($fittingUser)
             ->getJson(route('api.resolve.ktr', ['code' => 'PFKTR-20261223-0002']));
 
         $pfktrRes->assertStatus(200)
@@ -284,7 +292,15 @@ class KitirScannerResolverTest extends TestCase
 
     public function test_manual_input_normalizes_whitespace_and_case(): void
     {
-        $res = $this->actingAs($this->nettoUser)
+        $fittingUser = User::create([
+            'name' => 'SPV Netto Fitting',
+            'email' => 'spvfitting2@peroniks.com',
+            'password' => bcrypt('secret'),
+            'role' => 'admin',
+            'department_code' => '403.2.1',
+        ]);
+
+        $res = $this->actingAs($fittingUser)
             ->getJson(route('api.resolve.ktr', ['code' => '  pfktr-20261223-0002  ']));
 
         $res->assertStatus(200)
