@@ -30,8 +30,7 @@ class PullMasterHeatNumbers extends Command
 
             DB::connection('master')
                 ->table('md_heat_numbers')
-                ->orderBy('id')
-                ->chunk(500, function ($rows) use (&$createdCount, &$updatedCount, &$deactivatedCount, &$unchangedCount) {
+                ->chunkById(500, function ($rows) use (&$createdCount, &$updatedCount, &$deactivatedCount, &$unchangedCount) {
                     foreach ($rows as $row) {
                         $heatNumber = $this->normalizeNullable($row->heat_number ?? null);
                         if ($heatNumber === null) {
@@ -99,12 +98,35 @@ class PullMasterHeatNumbers extends Command
                             $createdCount++;
                         }
                     }
-                });
+                }, 'id');
         } catch (Throwable $e) {
-            Log::error('[PullMasterHeatNumbers:ERROR] Failed to sync from masterdatakpi: ' . $e->getMessage(), [
-                'exception' => get_class($e),
-            ]);
-            $this->error('Heat Number synchronization aborted: ' . $e->getMessage());
+            $errorMessage = 'Heat Number synchronization aborted: ' . $e->getMessage();
+
+            // 1. Emit root exception to STDERR/console first so logging failures never mask it
+            if (defined('STDERR')) {
+                @fwrite(STDERR, "[PullMasterHeatNumbers:ERROR] {$errorMessage}\n");
+            }
+            $this->error($errorMessage);
+
+            // 2. Primary logger -> 3. stderr_errors channel -> 4. native error_log()
+            $logMessage = '[PullMasterHeatNumbers:ERROR] Failed to sync from masterdatakpi: ' . $e->getMessage();
+            $logContext = ['exception' => get_class($e)];
+
+            try {
+                Log::error($logMessage, $logContext);
+            } catch (Throwable $primaryLogException) {
+                try {
+                    Log::channel('stderr_errors')->error($logMessage, array_merge($logContext, [
+                        'primary_log_error' => $primaryLogException->getMessage(),
+                    ]));
+                } catch (Throwable $fallbackLogException) {
+                    @error_log(
+                        "[PullMasterHeatNumbers:ERROR] {$errorMessage} "
+                        . "(primary_log_error: {$primaryLogException->getMessage()}; "
+                        . "stderr_errors_error: {$fallbackLogException->getMessage()})"
+                    );
+                }
+            }
 
             return self::FAILURE;
         }

@@ -76,9 +76,19 @@
                 Swal.fire({
                     icon: 'success',
                     title: 'Berhasil',
-                    text: "{{ session('success') }}",
-                    // timer: 3000,
-                    // showConfirmButton: false
+                    text: @json(session('success')),
+                });
+            });
+        </script>
+    @endif
+
+    @if (session('error'))
+        <script>
+            document.addEventListener("DOMContentLoaded", () => {
+                Swal.fire({
+                    icon: 'error',
+                    title: 'Gagal',
+                    text: @json(session('error')),
                 });
             });
         </script>

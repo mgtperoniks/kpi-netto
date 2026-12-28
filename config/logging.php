@@ -55,7 +55,18 @@ return [
         'stack' => [
             'driver' => 'stack',
             'channels' => explode(',', (string) env('LOG_STACK', 'single')),
-            'ignore_exceptions' => false,
+            'ignore_exceptions' => env('LOG_STACK_IGNORE_EXCEPTIONS', false),
+        ],
+
+        'stderr_errors' => [
+            'driver' => 'monolog',
+            'level' => env('LOG_STDERR_LEVEL', 'error'),
+            'handler' => StreamHandler::class,
+            'handler_with' => [
+                'stream' => 'php://stderr',
+            ],
+            'formatter' => env('LOG_STDERR_FORMATTER'),
+            'processors' => [PsrLogMessageProcessor::class],
         ],
 
         'single' => [
