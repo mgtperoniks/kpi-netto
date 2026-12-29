@@ -75,13 +75,13 @@
                 {{-- STEP 2: RINGKASAN KITIR TERVERIFIKASI --}}
                 <div x-show="resolvedKitir" x-cloak style="display: none;"
                     class="bg-emerald-50/60 border border-emerald-200 rounded-2xl p-4 space-y-3">
-                    <div class="flex items-center justify-between gap-2 border-b border-emerald-200/70 pb-2">
-                        <div class="flex items-center gap-2 min-w-0">
-                            <span class="material-icons-round text-emerald-600 shrink-0">verified</span>
-                            <span class="font-bold text-sm text-slate-800 truncate" x-text="resolvedKitir?.item_name || resolvedKitir?.item_code || 'Kitir Aktif'"></span>
+                    <div class="flex flex-wrap items-start justify-between gap-2 border-b border-emerald-200/70 pb-2">
+                        <div class="flex items-start gap-2 min-w-0 flex-1 basis-48">
+                            <span class="material-icons-round text-emerald-600 shrink-0 mt-0.5">verified</span>
+                            <span class="font-bold text-sm leading-snug text-slate-800 whitespace-normal [overflow-wrap:anywhere]" x-text="resolvedKitir?.item_name || resolvedKitir?.item_code || 'Kitir Aktif'"></span>
                         </div>
                         <button type="button" @click="clearResolvedKitir()"
-                            class="text-xs font-semibold text-slate-500 hover:text-slate-800 px-2 py-1 rounded-lg bg-white border border-slate-200 shrink-0">
+                            class="text-xs font-semibold text-slate-500 hover:text-slate-800 px-2.5 py-1 rounded-lg bg-white border border-slate-200 shrink-0 ml-auto">
                             Ganti Kitir
                         </button>
                     </div>
