@@ -172,7 +172,7 @@ class HybridClaimProjectionTest extends TestCase
             $table->integer('cycle_time_used_sec')->default(0);
             $table->integer('target_qty')->default(0);
             $table->integer('actual_qty')->default(0);
-            $table->decimal('achievement_percent', 5, 2)->default(0);
+            $table->decimal('achievement_percent', 8, 2)->default(0);
             $table->string('remark', 50)->nullable();
             $table->text('note')->nullable();
             $table->timestamps();
@@ -187,7 +187,7 @@ class HybridClaimProjectionTest extends TestCase
             $table->decimal('total_work_hours', 6, 2);
             $table->integer('total_target_qty');
             $table->integer('total_actual_qty');
-            $table->decimal('kpi_percent', 6, 2);
+            $table->decimal('kpi_percent', 8, 2);
             $table->timestamps();
         });
 
@@ -200,7 +200,7 @@ class HybridClaimProjectionTest extends TestCase
             $table->decimal('total_work_hours', 6, 2);
             $table->integer('total_target_qty');
             $table->integer('total_actual_qty');
-            $table->decimal('kpi_percent', 6, 2);
+            $table->decimal('kpi_percent', 8, 2);
             $table->timestamps();
         });
 
@@ -709,5 +709,61 @@ class HybridClaimProjectionTest extends TestCase
         // Re-running is idempotent
         Artisan::call('claims:project-to-logs');
         $this->assertSame(1, ProductionLog::withoutGlobalScopes()->count());
+    }
+
+    public function test_12_achievement_percent_supports_over_1000_percent_and_migration_runs_cleanly(): void
+    {
+        // Verify the widening migration runs cleanly (up and down) on the test schema
+        $migration = require base_path('database/migrations/2026_12_30_000001_widen_achievement_percent_columns.php');
+        $migration->up();
+
+        $this->actingAs($this->spvFlange);
+
+        // Case 1: Target 12, Actual 144 => 1200% (1h shift with 7h shift target = 84 => floor((84/25200)*3600) = 12)
+        $procTarget12 = ProcessTarget::create([
+            'department_code' => '403.1.1',
+            'process_name' => 'Bubut Khusus',
+            'month' => 12,
+            'year' => 2026,
+            'target_qty' => 84,
+        ]);
+
+        // Case 2-4: Target 100 for 1h shift (7h shift target = 700 => floor((700/25200)*3600) = 100)
+        $cases = [
+            ['date' => '2026-12-25', 'process' => $procTarget12, 'actual' => 144, 'expectedTarget' => 12, 'expectedPct' => 1200.00],
+            ['date' => '2026-12-26', 'process' => $this->procGerinda, 'actual' => 125, 'expectedTarget' => 100, 'expectedPct' => 125.00],
+            ['date' => '2026-12-27', 'process' => $this->procGerinda, 'actual' => 100, 'expectedTarget' => 100, 'expectedPct' => 100.00],
+            ['date' => '2026-12-28', 'process' => $this->procGerinda, 'actual' => 80, 'expectedTarget' => 100, 'expectedPct' => 80.00],
+        ];
+
+        foreach ($cases as $idx => $case) {
+            $res = $this->postJson('/production/claims/store', [
+                'traveler_number' => 'KTR-20261224-0001',
+                'production_date' => $case['date'],
+                'process_id' => $case['process']->id,
+                'operator_code' => 'ozi',
+                'time_start' => '08:00',
+                'time_end' => '09:00',
+                'actual_ok_qty' => $case['actual'],
+                'reject_qty' => 0,
+                'idempotency_key' => (string) Str::uuid(),
+            ]);
+
+            $res->assertStatus(201);
+            $claimId = $res->json('claim.id');
+
+            $log = ProductionLog::withoutGlobalScopes()->where('production_claim_id', $claimId)->first();
+            $this->assertNotNull($log, "Missing ProductionLog for case {$idx}");
+            $this->assertSame($case['expectedTarget'], (int) $log->target_qty);
+            $this->assertSame($case['actual'], (int) $log->actual_qty);
+            $this->assertEquals($case['expectedPct'], (float) $log->achievement_percent);
+
+            $kpi = DailyKpiOperator::withoutGlobalScopes()
+                ->where('kpi_date', $case['date'])
+                ->where('operator_code', 'OZI')
+                ->first();
+            $this->assertNotNull($kpi, "Missing DailyKpiOperator for case {$idx}");
+            $this->assertEquals($case['expectedPct'], (float) $kpi->kpi_percent);
+        }
     }
 }

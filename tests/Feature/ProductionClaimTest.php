@@ -170,7 +170,7 @@ class ProductionClaimTest extends TestCase
             $table->integer('cycle_time_used_sec')->default(0);
             $table->integer('target_qty')->default(0);
             $table->integer('actual_qty')->default(0);
-            $table->decimal('achievement_percent', 5, 2)->default(0);
+            $table->decimal('achievement_percent', 8, 2)->default(0);
             $table->string('remark', 50)->nullable();
             $table->text('note')->nullable();
             $table->timestamps();
