@@ -49,7 +49,7 @@ class AutoExportDailyKpi extends Command
 
             // 5️⃣ Export file Excel
             Excel::store(
-                new OperatorKpiExport($date),
+                new OperatorKpiExport($date, $date),
                 "{$dir}/kpi_operator_{$date}.xlsx"
             );
 

@@ -1243,4 +1243,44 @@ class ProductionClaimTest extends TestCase
                 'idempotency_key' => 'key-dir-ok',
             ])->assertStatus(201);
     }
+
+    public function test_claim_store_logging_failure_does_not_mask_primary_exception_and_prevents_partial_write(): void
+    {
+        $this->assertTrue((bool) config('logging.channels.stack.ignore_exceptions'));
+
+        // Point 'single' channel to an unwritable path so StreamHandler fails, simulating laravel.log Permission denied
+        config([
+            'app.debug' => true,
+            'logging.default' => 'stack',
+            'logging.channels.single.path' => storage_path('logs'),
+        ]);
+        \Illuminate\Support\Facades\Log::forgetChannel('stack');
+        \Illuminate\Support\Facades\Log::forgetChannel('single');
+
+        ClaimAuditLog::creating(function () {
+            throw new \RuntimeException('Primary DB failure during claim');
+        });
+
+        try {
+            $response = $this->actingAs($this->spvUser)->postJson(route('production.claims.store'), [
+                'traveler_number' => 'KTR-20261223-0001',
+                'production_date' => date('Y-m-d'),
+                'process_id' => $this->procBlasting->id,
+                'operator_code' => 'OP-NT-01',
+                'time_start' => '07:00',
+                'time_end' => '08:00',
+                'actual_ok_qty' => 20,
+                'idempotency_key' => 'key-log-resilience',
+            ]);
+
+            $response->assertStatus(500);
+            $this->assertStringContainsString('Primary DB failure during claim', $response->getContent());
+            $this->assertStringNotContainsString('could not be opened', $response->getContent());
+        } finally {
+            ClaimAuditLog::flushEventListeners();
+        }
+
+        // Atomic rollback: zero partial writes
+        $this->assertSame(0, ProductionClaim::where('idempotency_key', 'key-log-resilience')->count());
+    }
 }
