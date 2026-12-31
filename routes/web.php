@@ -1,18 +1,15 @@
 <?php
 
-use Illuminate\Support\Facades\Route;
-
-
+use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\DowntimeController;
+use App\Http\Controllers\ExportController;
 use App\Http\Controllers\ProductionController;
 use App\Http\Controllers\RejectController;
-use App\Http\Controllers\DowntimeController;
-use App\Http\Controllers\TrackingOperatorController;
-use App\Http\Controllers\TrackingMachineController;
 use App\Http\Controllers\TrackingDowntimeController;
-use App\Http\Controllers\ExportController;
-
-use App\Http\Controllers\Auth\LoginController;
+use App\Http\Controllers\TrackingMachineController;
+use App\Http\Controllers\TrackingOperatorController;
+use Illuminate\Support\Facades\Route;
 
 /*
 |--------------------------------------------------------------------------
@@ -29,7 +26,7 @@ Route::middleware('auth')->group(function () {
     | Redirect Default
     |--------------------------------------------------------------------------
     */
-    Route::get('/', fn() => redirect()->route('dashboard'));
+    Route::get('/', fn () => redirect()->route('dashboard'));
 
     /*
     |--------------------------------------------------------------------------
@@ -67,6 +64,24 @@ Route::middleware('auth')->group(function () {
             Route::post('/store', [\App\Http\Controllers\ProductionClaimController::class, 'store'])->name('store');
             Route::put('/{claim}/correct', [\App\Http\Controllers\ProductionClaimController::class, 'correct'])->name('correct');
             Route::post('/{claim}/cancel', [\App\Http\Controllers\ProductionClaimController::class, 'cancel'])->name('cancel');
+        });
+
+        Route::get('/work-session', [\App\Http\Controllers\WorkSessionController::class, 'page'])->name('work_sessions.page');
+
+        Route::prefix('work-sessions')->name('work_sessions.')->group(function () {
+            Route::get('/', [\App\Http\Controllers\WorkSessionController::class, 'index'])->name('index');
+            Route::get('/lookups', [\App\Http\Controllers\WorkSessionController::class, 'lookups'])->name('lookups');
+            Route::post('/', [\App\Http\Controllers\WorkSessionController::class, 'store'])->name('store');
+            Route::get('/{session}', [\App\Http\Controllers\WorkSessionController::class, 'show'])->name('show');
+            Route::post('/{session}/intervals', [\App\Http\Controllers\WorkSessionController::class, 'addInterval'])->name('intervals.store');
+            Route::put('/{session}/intervals/{interval}', [\App\Http\Controllers\WorkSessionController::class, 'updateInterval'])->name('intervals.update');
+            Route::delete('/{session}/intervals/{interval}', [\App\Http\Controllers\WorkSessionController::class, 'deleteInterval'])->name('intervals.destroy');
+            Route::post('/{session}/items', [\App\Http\Controllers\WorkSessionController::class, 'addItem'])->name('items.store');
+            Route::patch('/{session}/items/{item}', [\App\Http\Controllers\WorkSessionController::class, 'updateItem'])->name('items.update');
+            Route::delete('/{session}/items/{item}', [\App\Http\Controllers\WorkSessionController::class, 'deleteItem'])->name('items.destroy');
+            Route::post('/{session}/cancel', [\App\Http\Controllers\WorkSessionController::class, 'cancel'])->name('cancel');
+            Route::post('/{session}/admin-cancel', [\App\Http\Controllers\WorkSessionController::class, 'adminCancel'])->name('admin_cancel');
+            Route::post('/{session}/submit', [\App\Http\Controllers\WorkSessionController::class, 'submit'])->name('submit');
         });
     });
 

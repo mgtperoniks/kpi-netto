@@ -6,9 +6,10 @@ use App\Models\MdOperatorMirror;
 use App\Models\ProcessTarget;
 use App\Models\ProductionClaim;
 use App\Models\ProductionLog;
-use App\Models\Scopes\DepartmentScope;
+use App\Services\WorkDurationCalculator;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 class UnifiedProductionService
 {
@@ -31,10 +32,17 @@ class UnifiedProductionService
             ? strtolower(trim($operatorCode))
             : null;
 
-        // 1. Load Legacy Production Logs (index-friendly range compatible with MySQL & SQLite)
+        // 1. Load Strictly Legacy Production Logs (exclude Claim 1:1 projections & Work Session interval projections)
         $legacyQuery = ProductionLog::withoutGlobalScopes()
             ->with(['operator', 'item'])
-            ->whereBetween('production_date', [$startDate, $endDate . ' 23:59:59']);
+            ->whereBetween('production_date', [$startDate, $endDate.' 23:59:59']);
+
+        if (Schema::hasColumn('production_logs', 'production_claim_id')) {
+            $legacyQuery->whereNull('production_claim_id');
+        }
+        if (Schema::hasColumn('production_logs', 'work_session_id')) {
+            $legacyQuery->whereNull('work_session_id');
+        }
 
         if ($cleanDept !== null) {
             $legacyQuery->where('department_code', $cleanDept);
@@ -46,9 +54,14 @@ class UnifiedProductionService
         $legacyRows = $legacyQuery->get();
 
         // 2. Load Active Production Claims (submitted, corrected only; cancelled excluded)
+        $hasWorkSessionOnClaims = Schema::hasColumn('production_claims', 'work_session_id');
+        $claimWith = $hasWorkSessionOnClaims
+            ? ['operator', 'processTarget', 'workSession.intervals']
+            : ['operator', 'processTarget'];
+
         $claimQuery = ProductionClaim::withoutGlobalScopes()
-            ->with(['operator', 'processTarget'])
-            ->whereBetween('production_date', [$startDate, $endDate . ' 23:59:59'])
+            ->with($claimWith)
+            ->whereBetween('production_date', [$startDate, $endDate.' 23:59:59'])
             ->whereIn('status', ['submitted', 'corrected']);
 
         if ($cleanDept !== null) {
@@ -108,11 +121,20 @@ class UnifiedProductionService
                 ? $claim->production_date->format('Y-m-d')
                 : (string) $claim->production_date;
 
-            $workSeconds = $this->calculateWorkSeconds((string) $claim->time_start, (string) $claim->time_end);
-            $workHours = round($workSeconds / 3600, 2);
+            if ($claim->work_session_id !== null) {
+                $workHours = 0.0;
+                $targetQty = 0;
+                $timeStart = null;
+                $timeEnd = null;
+            } else {
+                $workSeconds = $this->calculateWorkSeconds((string) $claim->time_start, (string) $claim->time_end);
+                $workHours = round($workSeconds / 3600, 2);
+                $shiftTarget = $this->resolveShiftTargetQty($claim, $prodDate, $processTargetIndex);
+                $targetQty = $this->calculateProportionalTarget($shiftTarget, $workSeconds);
+                $timeStart = substr((string) $claim->time_start, 0, 5);
+                $timeEnd = substr((string) $claim->time_end, 0, 5);
+            }
 
-            $shiftTarget = $this->resolveShiftTargetQty($claim, $prodDate, $processTargetIndex);
-            $targetQty = $this->calculateProportionalTarget($shiftTarget, $workSeconds);
             $actualQty = (int) $claim->actual_ok_qty;
             $achievement = $targetQty > 0
                 ? round(($actualQty / $targetQty) * 100, 2)
@@ -121,6 +143,7 @@ class UnifiedProductionService
             $unified->push([
                 'source' => 'claim',
                 'source_id' => (int) $claim->id,
+                'work_session_id' => $claim->work_session_id,
                 'department_code' => $claim->department_code,
                 'production_date' => $prodDate,
                 'operator_code' => $opCode,
@@ -129,8 +152,8 @@ class UnifiedProductionService
                 'process_name' => (string) $claim->process_name,
                 'traveler_number' => $claim->traveler_number,
                 'heat_number' => $claim->heat_number,
-                'time_start' => substr((string) $claim->time_start, 0, 5),
-                'time_end' => substr((string) $claim->time_end, 0, 5),
+                'time_start' => $timeStart,
+                'time_end' => $timeEnd,
                 'work_hours' => $workHours,
                 'target_qty' => $targetQty,
                 'actual_qty' => $actualQty,
@@ -140,6 +163,53 @@ class UnifiedProductionService
                 'note' => $claim->reject_reason,
                 'status' => (string) $claim->status,
             ]);
+        }
+
+        // 3. Load Work Session Interval Projections (for time_start, time_end, work_hours, target_qty; actual_qty = 0)
+        if (Schema::hasColumn('production_logs', 'work_session_id')) {
+            $sessionIntervalQuery = ProductionLog::withoutGlobalScopes()
+                ->with(['operator', 'workSession'])
+                ->whereNotNull('work_session_id')
+                ->whereBetween('production_date', [$startDate, $endDate.' 23:59:59']);
+
+            if ($cleanDept !== null) {
+                $sessionIntervalQuery->where('department_code', $cleanDept);
+            }
+            if ($cleanOp !== null) {
+                $sessionIntervalQuery->whereRaw('LOWER(TRIM(operator_code)) = ?', [$cleanOp]);
+            }
+
+            foreach ($sessionIntervalQuery->get() as $intervalLog) {
+                $opCode = strtoupper(trim((string) $intervalLog->operator_code));
+                $prodDate = $intervalLog->production_date instanceof Carbon
+                    ? $intervalLog->production_date->format('Y-m-d')
+                    : (string) $intervalLog->production_date;
+
+                $unified->push([
+                    'source' => 'session_interval',
+                    'source_id' => (int) $intervalLog->id,
+                    'work_session_id' => $intervalLog->work_session_id,
+                    'work_session_interval_id' => $intervalLog->work_session_interval_id,
+                    'department_code' => $intervalLog->department_code,
+                    'production_date' => $prodDate,
+                    'operator_code' => $opCode,
+                    'operator_name' => $intervalLog->operator?->name ?? ($operatorNames[$opCode] ?? $opCode),
+                    'machine_code' => null,
+                    'process_name' => (string) $intervalLog->getRawOriginal('item_code'),
+                    'traveler_number' => null,
+                    'heat_number' => null,
+                    'time_start' => substr((string) $intervalLog->time_start, 0, 5),
+                    'time_end' => substr((string) $intervalLog->time_end, 0, 5),
+                    'work_hours' => (float) $intervalLog->work_hours,
+                    'target_qty' => (int) $intervalLog->target_qty,
+                    'actual_qty' => 0,
+                    'reject_qty' => 0,
+                    'achievement_percent' => 0.0,
+                    'remark' => $intervalLog->remark,
+                    'note' => $intervalLog->note,
+                    'status' => $intervalLog->workSession?->status ?? 'SUBMITTED',
+                ]);
+            }
         }
 
         return $unified->sortBy([
@@ -172,14 +242,42 @@ class UnifiedProductionService
     protected function aggregateDailyOperatorKpi(Collection $activities, ?string $sourceFilter = null): Collection
     {
         if ($sourceFilter !== null) {
-            $activities = $activities->where('source', $sourceFilter)->values();
+            if ($sourceFilter === 'claim') {
+                $activities = $activities->whereIn('source', ['claim', 'session_interval'])->values();
+            } else {
+                $activities = $activities->where('source', $sourceFilter)->values();
+            }
         }
 
+        $calculator = app(WorkDurationCalculator::class);
+
         return $activities
-            ->groupBy(fn (array $row) => ($row['department_code'] ?? '') . '|' . $row['operator_code'] . '|' . $row['production_date'])
-            ->map(function (Collection $rows) {
+            ->groupBy(fn (array $row) => ($row['department_code'] ?? '').'|'.$row['operator_code'].'|'.$row['production_date'])
+            ->map(function (Collection $rows) use ($calculator) {
                 $first = $rows->first();
-                $totalWorkHours = round((float) $rows->sum('work_hours'), 2);
+                $prodDate = $first['production_date'];
+
+                // Merge intervals per process using WorkDurationCalculator to prevent overlap double counting
+                $totalMergedSeconds = 0;
+                $groupedByProcess = $rows->groupBy(fn (array $r) => strtolower(trim((string) $r['process_name'])));
+
+                foreach ($groupedByProcess as $procRows) {
+                    $ranges = [];
+                    foreach ($procRows as $r) {
+                        if (! empty($r['time_start']) && ! empty($r['time_end'])) {
+                            try {
+                                $ranges[] = $calculator->buildAbsoluteRange($prodDate, (string) $r['time_start'], (string) $r['time_end']);
+                            } catch (\InvalidArgumentException $e) {
+                                // Ignore zero-length or invalid time entries
+                            }
+                        }
+                    }
+                    if (! empty($ranges)) {
+                        $totalMergedSeconds += $calculator->calculateMergedWorkSeconds($ranges);
+                    }
+                }
+
+                $totalWorkHours = $calculator->secondsToHours($totalMergedSeconds);
                 $totalTargetQty = (int) $rows->sum('target_qty');
                 $totalActualQty = (int) $rows->sum('actual_qty');
                 $totalRejectQty = (int) $rows->sum('reject_qty');
@@ -189,7 +287,7 @@ class UnifiedProductionService
                     : 0.0;
 
                 return [
-                    'kpi_date' => $first['production_date'],
+                    'kpi_date' => $prodDate,
                     'department_code' => $first['department_code'],
                     'operator_code' => $first['operator_code'],
                     'operator_name' => $first['operator_name'],
@@ -225,11 +323,11 @@ class UnifiedProductionService
         $claimRows = $activities->where('source', 'claim');
 
         $legacyOperatorKpi = $this->aggregateDailyOperatorKpi($activities, 'legacy')
-            ->keyBy(fn (array $r) => ($r['department_code'] ?? '') . '|' . $r['operator_code'] . '|' . $r['kpi_date']);
+            ->keyBy(fn (array $r) => ($r['department_code'] ?? '').'|'.$r['operator_code'].'|'.$r['kpi_date']);
 
         $unifiedOperatorKpi = $this->aggregateDailyOperatorKpi($activities)
             ->map(function (array $row) use ($legacyOperatorKpi) {
-                $key = ($row['department_code'] ?? '') . '|' . $row['operator_code'] . '|' . $row['kpi_date'];
+                $key = ($row['department_code'] ?? '').'|'.$row['operator_code'].'|'.$row['kpi_date'];
                 $leg = $legacyOperatorKpi->get($key);
 
                 $legActual = $leg['total_actual_qty'] ?? 0;
@@ -285,7 +383,7 @@ class UnifiedProductionService
 
         // Process distribution
         $processDistribution = $activities
-            ->groupBy(fn (array $r) => ($r['department_code'] ?? '') . '|' . strtolower(trim((string) $r['process_name'])))
+            ->groupBy(fn (array $r) => ($r['department_code'] ?? '').'|'.strtolower(trim((string) $r['process_name'])))
             ->map(function (Collection $procRows) {
                 $first = $procRows->first();
                 $leg = $procRows->where('source', 'legacy');
@@ -377,7 +475,7 @@ class UnifiedProductionService
         }
 
         // 2. Fallback lookup by (department_code, process_name, year, month of production_date)
-        $indexKey = $dept . '|' . $procKey . '|' . $date->year . '|' . $date->month;
+        $indexKey = $dept.'|'.$procKey.'|'.$date->year.'|'.$date->month;
 
         return $processTargetIndex[$indexKey] ?? 0;
     }
@@ -398,7 +496,7 @@ class UnifiedProductionService
 
         $index = [];
         foreach ($targets as $t) {
-            $key = $t->department_code . '|' . strtolower(trim((string) $t->process_name)) . '|' . $t->year . '|' . $t->month;
+            $key = $t->department_code.'|'.strtolower(trim((string) $t->process_name)).'|'.$t->year.'|'.$t->month;
             $index[$key] = (int) $t->target_qty;
         }
 

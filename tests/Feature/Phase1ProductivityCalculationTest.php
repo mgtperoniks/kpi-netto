@@ -6,11 +6,11 @@ use App\Models\DailyKpiOperator;
 use App\Models\MdHeatNumberMirror;
 use App\Models\MdOperatorMirror;
 use App\Models\ProcessTarget;
-use App\Models\ProductionClaim;
 use App\Models\ProductionLog;
 use App\Models\User;
 use App\Services\DailyKpiService;
 use App\Services\ProductionClaimService;
+use Carbon\Carbon;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -20,18 +20,29 @@ use Tests\TestCase;
 class Phase1ProductivityCalculationTest extends TestCase
 {
     protected User $adminFitting;
+
     protected User $adminFlange;
+
     protected ProcessTarget $procGerindaKasarPf;
+
     protected ProcessTarget $procFinishingPf;
+
     protected ProcessTarget $procGerindaFlange;
 
     protected function setUp(): void
     {
         parent::setUp();
 
+        Carbon::setTestNow(Carbon::parse('2026-12-25 10:00:00', 'Asia/Jakarta'));
         config(['database.connections.master' => config('database.connections.sqlite')]);
         $this->createTestingSchema();
         $this->seedTestingData();
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
     }
 
     protected function createTestingSchema(): void
@@ -385,8 +396,8 @@ class Phase1ProductivityCalculationTest extends TestCase
         for ($i = 1; $i <= 16; $i++) {
             $ktr = MdHeatNumberMirror::create([
                 'traveler_number' => sprintf('PFKTR-20261224-%04d', $i + 10),
-                'heat_number' => 'H16-' . $i,
-                'item_name' => 'FITTING ITEM ' . $i,
+                'heat_number' => 'H16-'.$i,
+                'item_name' => 'FITTING ITEM '.$i,
                 'cor_qty' => 500,
                 'status' => 'active',
             ]);

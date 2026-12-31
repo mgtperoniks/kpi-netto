@@ -3,10 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\DailyKpiOperator;
-use App\Models\ProductionLog;
-
-// MASTER MIRROR (READ ONLY - SSOT)
 use App\Models\MdOperatorMirror;
+// MASTER MIRROR (READ ONLY - SSOT)
+use App\Models\ProductionLog;
 use Barryvdh\DomPDF\Facade\Pdf;
 
 class TrackingOperatorController extends Controller
@@ -36,12 +35,12 @@ class TrackingOperatorController extends Controller
             return redirect()->route('tracking.operator.index', [
                 'start_date' => $startDate,
                 'end_date' => $start->copy()->addDays(45)->format('Y-m-d'),
-                'operator_code' => $operatorCode
+                'operator_code' => $operatorCode,
             ])->with('error', 'Maksimal rentang tanggal adalah 45 hari. Tanggal akhir telah disesuaikan.');
         }
 
         // Validation 2: If > 1 day, Must select ONE operator
-        if ($diff > 0 && (!$operatorCode || $operatorCode === 'all')) {
+        if ($diff > 0 && (! $operatorCode || $operatorCode === 'all')) {
             // Fallback: If user tries to select all for range, force single day or show error
             // Here we'll just show error but technically UI should prevent it.
             // For safety, let's limit query to start date only if violation occurs, or show flash message.
@@ -90,25 +89,31 @@ class TrackingOperatorController extends Controller
         /**
          * Summary KPI (IMMUTABLE FACT)
          */
+        $cleanOp = strtolower(trim($operatorCode));
+
         $summary = DailyKpiOperator::with('operator')
-            ->where('operator_code', $operatorCode)
+            ->whereRaw('LOWER(TRIM(operator_code)) = ?', [$cleanOp])
             ->where('kpi_date', $date)
             ->firstOrFail();
 
         /**
-         * Detail aktivitas produksi (FACT LOG)
+         * Detail aktivitas produksi (FACT LOG + Work Session active claims)
          */
-        $activities = ProductionLog::with(['machine', 'item', 'productionClaim'])
-            ->where('operator_code', $operatorCode)
+        $activities = ProductionLog::with(['machine', 'item', 'productionClaim', 'workSession.claims', 'workSessionInterval'])
+            ->whereRaw('LOWER(TRIM(operator_code)) = ?', [$cleanOp])
             ->where('production_date', $date)
             ->orderBy('time_start')
             ->get();
 
+        $sessionSummaries = $this->buildSessionSummaries($activities);
+
         return view('tracking.operator.show', [
             'summary' => $summary,
             'activities' => $activities,
+            'sessionSummaries' => $sessionSummaries,
         ]);
     }
+
     /**
      * ===============================
      * EXPORT PDF
@@ -127,12 +132,12 @@ class TrackingOperatorController extends Controller
         if ($diff > 45) {
             return redirect()->back()->with('error', 'Rentang tanggal terlalu panjang (Max 45 hari).');
         }
-        if ($diff > 0 && (!$operatorCode || $operatorCode === 'all')) {
+        if ($diff > 0 && (! $operatorCode || $operatorCode === 'all')) {
             return redirect()->back()->with('error', 'Untuk export > 1 hari, WAJIB pilih operator.');
         }
 
         // ─── Detail baris produksi ───────────────────────────────────────────
-        $query = ProductionLog::with(['machine', 'item', 'operator', 'productionClaim']);
+        $query = ProductionLog::with(['machine', 'item', 'operator', 'productionClaim', 'workSession.claims', 'workSessionInterval']);
         $query->whereBetween('production_date', [$startDate, $endDate]);
 
         if ($operatorCode && $operatorCode !== 'all') {
@@ -153,7 +158,7 @@ class TrackingOperatorController extends Controller
             $dailyKpiQuery->where('operator_code', $operatorCode);
         }
         $dailyKpiMap = $dailyKpiQuery->get()->mapWithKeys(function ($item) {
-            return [$item->kpi_date . '_' . $item->operator_code => $item];
+            return [$item->kpi_date.'_'.$item->operator_code => $item];
         });
 
         // ─── Ringkasan performa ──────────────────────────────────────────────
@@ -175,7 +180,7 @@ class TrackingOperatorController extends Controller
         $pctAbove = $dayCount > 0 ? round(($daysAbove / $dayCount) * 100, 1) : 0;
         $pctBelow = $dayCount > 0 ? round(($daysBelow / $dayCount) * 100, 1) : 0;
 
-        $isMultiOperator = (!$operatorCode || $operatorCode === 'all');
+        $isMultiOperator = (! $operatorCode || $operatorCode === 'all');
 
         $summaryData = [
             'day_count' => $dayCount,
@@ -185,7 +190,7 @@ class TrackingOperatorController extends Controller
             'pct_below' => $pctBelow,
             'overall_avg' => $overallAvg,
             'unit' => $isMultiOperator ? 'operator' : 'hari',
-            'label' => $isMultiOperator ? 'Jumlah Operator' : 'Jumlah Hari'
+            'label' => $isMultiOperator ? 'Jumlah Operator' : 'Jumlah Hari',
         ];
 
         $pdf = Pdf::loadView('tracking.operator.pdf', [
@@ -198,6 +203,40 @@ class TrackingOperatorController extends Controller
 
         $pdf->setPaper('A4', 'landscape');
 
-        return $pdf->stream('Laporan-Operator-' . $operatorCode . '-' . $startDate . '-to-' . $endDate . '.pdf');
+        return $pdf->stream('Laporan-Operator-'.$operatorCode.'-'.$startDate.'-to-'.$endDate.'.pdf');
+    }
+
+    protected function buildSessionSummaries(\Illuminate\Support\Collection $activities): array
+    {
+        $sessionIds = $activities->pluck('work_session_id')->filter()->unique()->values();
+        if ($sessionIds->isEmpty()) {
+            return [];
+        }
+
+        $summaries = [];
+        foreach ($sessionIds as $sid) {
+            $sessionRows = $activities->where('work_session_id', $sid);
+            $firstRow = $sessionRows->first();
+            $session = $firstRow?->workSession;
+            $activeClaims = $session
+                ? $session->claims->whereIn('status', ['submitted', 'corrected'])->values()
+                : collect();
+
+            $totalOk = (int) $activeClaims->sum('actual_ok_qty');
+            $totalReject = (int) $activeClaims->sum('reject_qty');
+            $totalTarget = (int) $sessionRows->sum('target_qty');
+            $achievement = $totalTarget > 0 ? round(($totalOk / $totalTarget) * 100, 2) : 0.0;
+
+            $summaries[$sid] = [
+                'first_log_id' => $firstRow?->id,
+                'total_ok_qty' => $totalOk,
+                'total_reject_qty' => $totalReject,
+                'total_target_qty' => $totalTarget,
+                'achievement_percent' => $achievement,
+                'claims' => $activeClaims,
+            ];
+        }
+
+        return $summaries;
     }
 }

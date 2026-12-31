@@ -147,8 +147,16 @@
         @if(!$isReadOnly)
             <div class="mt-6 mb-2 px-3 text-[10px] font-semibold text-emerald-300 uppercase tracking-wider">Produksi</div>
 
+            <a href="{{ route('production.work_sessions.page') }}"
+                class="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors {{ request()->routeIs('production.work_sessions.page') ? 'bg-emerald-600 text-white shadow-lg' : 'text-emerald-100 hover:bg-white/5 hover:text-white' }}">
+                <div class="w-6 flex justify-center">
+                    <span class="material-icons-round text-xl">playlist_add_check</span>
+                </div>
+                <span class="font-medium">Work Session</span>
+            </a>
+
             <a href="{{ route('production.create') }}"
-                class="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors {{ request()->routeIs('production.*') ? 'bg-emerald-600 text-white shadow-lg' : 'text-emerald-100 hover:bg-white/5 hover:text-white' }}">
+                class="flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors {{ request()->routeIs('production.create') ? 'bg-emerald-600 text-white shadow-lg' : 'text-emerald-100 hover:bg-white/5 hover:text-white' }}">
                 <div class="w-6 flex justify-center">
                     <span class="material-icons-round text-xl">add_circle</span>
                 </div>

@@ -57,6 +57,7 @@ class DashboardController extends Controller
 
         $weeklyProduction = collect($activeDates)->map(function (string $d) {
             $summaries = \App\Services\DailyKpiService::getOperatorDailySummaryForDate($d);
+
             return (object) [
                 'kpi_date' => $d,
                 'total_actual' => (int) $summaries->sum('total_actual_qty'),
@@ -67,9 +68,17 @@ class DashboardController extends Controller
         // B. Production by Process (Last 7 Active Days)
         $activeDepartment = session('selected_department_code', auth()->user()->department_code);
 
-        $productionByLine = \App\Models\ProductionLog::selectRaw('production_date, item_code as process_name, SUM(actual_qty) as total_qty')
+        $hasWorkSessionCol = \Illuminate\Support\Facades\Schema::hasColumn('production_logs', 'work_session_id');
+
+        $legacyLineQuery = \App\Models\ProductionLog::selectRaw('production_date, item_code as process_name, SUM(actual_qty) as total_qty')
             ->whereIn('production_date', $activeDates)
-            ->where('department_code', $activeDepartment)
+            ->where('department_code', $activeDepartment);
+
+        if ($hasWorkSessionCol) {
+            $legacyLineQuery->whereNull('work_session_id');
+        }
+
+        $productionByLine = $legacyLineQuery
             ->groupBy('production_date', 'item_code')
             ->orderBy('production_date')
             ->get();
@@ -83,15 +92,53 @@ class DashboardController extends Controller
             $l = strtoupper($record->process_name); // Process names are stored in lowercase
             $q = (int) $record->total_qty;
 
-            if (!isset($lineChartData[$d])) {
+            if (! isset($lineChartData[$d])) {
                 $lineChartData[$d] = [];
             }
-            $lineChartData[$d][$l] = $q;
+            $lineChartData[$d][$l] = ($lineChartData[$d][$l] ?? 0) + $q;
 
-            if (!in_array($l, $allLines)) {
+            if (! in_array($l, $allLines)) {
                 $allLines[] = $l;
             }
         }
+
+        // Merge Work Session active ProductionClaim actual_ok_qty per (production_date, process_name)
+        if (! empty($activeDates)
+            && \Illuminate\Support\Facades\Schema::hasTable('production_claims')
+            && \Illuminate\Support\Facades\Schema::hasColumn('production_claims', 'work_session_id')) {
+            $minActiveDate = min($activeDates);
+            $maxActiveDate = max($activeDates);
+
+            $sessionByLine = \App\Models\ProductionClaim::withoutGlobalScopes()
+                ->selectRaw('production_date, process_name, SUM(actual_ok_qty) as total_qty')
+                ->whereNotNull('work_session_id')
+                ->whereIn('status', ['submitted', 'corrected'])
+                ->whereBetween('production_date', [$minActiveDate, $maxActiveDate.' 23:59:59'])
+                ->where('department_code', $activeDepartment)
+                ->groupBy('production_date', 'process_name')
+                ->get();
+
+            foreach ($sessionByLine as $record) {
+                $d = $record->production_date instanceof \Carbon\Carbon
+                    ? $record->production_date->format('Y-m-d')
+                    : substr((string) $record->production_date, 0, 10);
+                if (! in_array($d, $activeDates, true)) {
+                    continue;
+                }
+                $l = strtoupper(trim((string) $record->process_name));
+                $q = (int) $record->total_qty;
+
+                if (! isset($lineChartData[$d])) {
+                    $lineChartData[$d] = [];
+                }
+                $lineChartData[$d][$l] = ($lineChartData[$d][$l] ?? 0) + $q;
+
+                if (! in_array($l, $allLines)) {
+                    $allLines[] = $l;
+                }
+            }
+        }
+
         sort($allLines); // Ensure consistent order (Process 1, Process 2...)
 
         // C. Top 3 Reject Reasons (Current Month)
@@ -100,7 +147,7 @@ class DashboardController extends Controller
         $monthEnd = \Carbon\Carbon::parse($date)->endOfMonth()->format('Y-m-d');
 
         // Label for View: "1 - 27 Januari 2026"
-        $monthLabel = \Carbon\Carbon::parse($monthStart)->format('j') . ' - ' .
+        $monthLabel = \Carbon\Carbon::parse($monthStart)->format('j').' - '.
             \Carbon\Carbon::parse($date)->translatedFormat('j F Y');
 
         $rejectAnalysis = \App\Models\RejectLog::selectRaw('reject_reason, SUM(reject_qty) as total_qty')
@@ -147,6 +194,7 @@ class DashboardController extends Controller
 
             $monthlyOpRows = collect($monthlyOpTotals)->map(function ($totals, $op) {
                 $pct = $totals['target'] > 0 ? round(($totals['actual'] / $totals['target']) * 100, 2) : 0;
+
                 return (object) ['operator_code' => $op, 'kpi_percent' => $pct];
             })->values();
 
@@ -218,7 +266,7 @@ class DashboardController extends Controller
             return redirect()->route('dashboard.operator', [
                 'start_date' => $startDate,
                 'end_date' => $start->copy()->addDays(31)->format('Y-m-d'),
-                'operator_code' => $operatorCode
+                'operator_code' => $operatorCode,
             ])->with('error', 'Maksimal rentang tanggal adalah 31 hari. Tanggal akhir telah disesuaikan.');
         }
 

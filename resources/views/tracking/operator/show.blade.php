@@ -95,16 +95,26 @@
                                 {{ \Carbon\Carbon::parse($act->time_end)->format('H:i') }}
                             </td>
                             <td class="px-6 py-4">
-                                <div class="font-semibold text-gray-800">{{ $act->machine->name ?? ($act->machine_code ?? ($act->production_claim_id ? 'KITIR' : '-')) }}</div>
-                                <div class="text-xs text-gray-400">{{ $act->machine_code ?? ($act->production_claim_id ? 'Production Claim' : '-') }}</div>
+                                <div class="font-semibold text-gray-800">{{ $act->machine->name ?? ($act->machine_code ?? ($act->work_session_id ? 'SESSION #' . $act->work_session_id : ($act->production_claim_id ? 'KITIR' : '-'))) }}</div>
+                                <div class="text-xs text-gray-400">{{ $act->machine_code ?? ($act->work_session_id ? 'Work Session' : ($act->production_claim_id ? 'Production Claim' : '-')) }}</div>
                             </td>
                             <td class="px-6 py-4">
                                 <div class="font-bold text-gray-800">
                                     {{ $act->item->name ?? $act->item_code }}
                                     @if($act->production_claim_id)
                                         <span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700">Claim</span>
+                                    @elseif($act->work_session_id)
+                                        <span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-100 text-indigo-700">Work Session ({{ $act->workSession?->status ?? 'SUBMITTED' }})</span>
                                     @endif
                                 </div>
+                                @if($act->work_session_id && isset($sessionSummaries[$act->work_session_id]) && $sessionSummaries[$act->work_session_id]['first_log_id'] === $act->id)
+                                    @php $ss = $sessionSummaries[$act->work_session_id]; @endphp
+                                    <div class="text-xs text-slate-600 mt-1 space-y-0.5">
+                                        @foreach($ss['claims'] as $sc)
+                                            <div>• <span class="font-mono">{{ $sc->traveler_number }}</span> ({{ $sc->actual_ok_qty }} OK @if($sc->reject_qty > 0), <span class="text-red-600">{{ $sc->reject_qty }} Reject</span>@endif)</div>
+                                        @endforeach
+                                    </div>
+                                @endif
                                 @if($act->productionClaim && $act->productionClaim->item_name)
                                     <div class="text-xs font-semibold text-gray-700 mt-0.5">{{ $act->productionClaim->item_name }}</div>
                                 @endif
@@ -125,21 +135,47 @@
                                 {{ $act->target_qty }}
                             </td>
                             <td class="px-6 py-4 text-right font-bold text-gray-800">
-                                {{ $act->actual_qty }}
+                                @if($act->work_session_id && isset($sessionSummaries[$act->work_session_id]))
+                                    @php $ss = $sessionSummaries[$act->work_session_id]; @endphp
+                                    @if($ss['first_log_id'] === $act->id)
+                                        {{ $ss['total_ok_qty'] }}
+                                        @if($ss['total_reject_qty'] > 0)
+                                            <div class="text-[10px] text-red-500 font-normal">Reject: {{ $ss['total_reject_qty'] }}</div>
+                                        @endif
+                                    @else
+                                        <span class="text-xs text-slate-400">(Interval)</span>
+                                    @endif
+                                @else
+                                    {{ $act->actual_qty }}
+                                @endif
                             </td>
                             <td class="px-6 py-4 text-center">
                                 @php
+                                    $actAch = $act->achievement_percent;
+                                    $isSecondary = false;
+                                    if ($act->work_session_id && isset($sessionSummaries[$act->work_session_id])) {
+                                        $ss = $sessionSummaries[$act->work_session_id];
+                                        if ($ss['first_log_id'] === $act->id) {
+                                            $actAch = $ss['achievement_percent'];
+                                        } else {
+                                            $isSecondary = true;
+                                        }
+                                    }
                                     $colorClass = 'bg-red-100 text-red-700';
-                                    if ($act->achievement_percent >= 100) {
+                                    if ($actAch >= 100) {
                                         $colorClass = 'bg-green-100 text-green-700';
-                                    } elseif ($act->achievement_percent >= 85) {
+                                    } elseif ($actAch >= 85) {
                                         $colorClass = 'bg-orange-100 text-orange-700';
                                     }
                                 @endphp
-                                <span
-                                    class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-xs font-bold {{ $colorClass }}">
-                                    {{ $act->achievement_percent }}%
-                                </span>
+                                @if($isSecondary)
+                                    <span class="text-xs text-slate-400">-</span>
+                                @else
+                                    <span
+                                        class="inline-flex items-center justify-center px-2.5 py-0.5 rounded-full text-xs font-bold {{ $colorClass }}">
+                                        {{ $actAch }}%
+                                    </span>
+                                @endif
                             </td>
                         </tr>
                     @empty

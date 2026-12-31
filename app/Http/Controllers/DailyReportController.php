@@ -2,11 +2,10 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
 use App\Models\ProductionLog;
 use App\Models\RejectLog;
-use App\Models\MdOperatorMirror;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\Request;
 
 class DailyReportController extends Controller
 {
@@ -23,7 +22,7 @@ class DailyReportController extends Controller
     public function toggleLock(Request $request)
     {
         $user = auth()->user();
-        if (!in_array($user->role, ['direktur', 'mr'])) {
+        if (! in_array($user->role, ['direktur', 'mr'])) {
             return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
         }
 
@@ -32,7 +31,7 @@ class DailyReportController extends Controller
 
         if ($lock) {
             // Toggle existing
-            $lock->is_locked = !$lock->is_locked;
+            $lock->is_locked = ! $lock->is_locked;
             $lock->unlocked_by = $user->id;
             $lock->save();
         } else {
@@ -43,8 +42,8 @@ class DailyReportController extends Controller
 
             \App\Models\DailyLock::create([
                 'date' => $date,
-                'is_locked' => !$isCurrentlyLocked, // Invert current state
-                'unlocked_by' => $user->id
+                'is_locked' => ! $isCurrentlyLocked, // Invert current state
+                'unlocked_by' => $user->id,
             ]);
         }
 
@@ -112,7 +111,7 @@ class DailyReportController extends Controller
         $direction = $request->get('direction', 'asc');
 
         // Validate direction
-        if (!in_array($direction, ['asc', 'desc'])) {
+        if (! in_array($direction, ['asc', 'desc'])) {
             $direction = 'asc';
         }
 
@@ -128,7 +127,7 @@ class DailyReportController extends Controller
         ];
 
         // Build query
-        $query = ProductionLog::with(['operator', 'machine', 'item', 'productionClaim'])
+        $query = ProductionLog::with(['operator', 'machine', 'item', 'productionClaim', 'workSession.claims', 'workSessionInterval'])
             ->where('production_date', $date);
 
         // Apply sorting
@@ -143,12 +142,15 @@ class DailyReportController extends Controller
 
         $rows = $query->get();
 
+        $sessionSummaries = $this->buildSessionSummaries($rows);
+
         return view('daily_report.operator.show', [
             'rows' => $rows,
             'date' => $date,
             'isLocked' => $isLocked,
             'currentSort' => $sort,
             'currentDirection' => $direction,
+            'sessionSummaries' => $sessionSummaries,
         ]);
     }
 
@@ -277,7 +279,7 @@ class DailyReportController extends Controller
             // Netto Engine: Process Target based calculation
             $targetMonth = date('n', strtotime($newDate));
             $targetYear = date('Y', strtotime($newDate));
-            
+
             $processTarget = \App\Models\ProcessTarget::where('department_code', $log->department_code)
                 ->where('month', $targetMonth)
                 ->where('year', $targetYear)
@@ -386,7 +388,7 @@ class DailyReportController extends Controller
         $direction = $request->get('direction', 'asc');
 
         // Validate direction
-        if (!in_array($direction, ['asc', 'desc'])) {
+        if (! in_array($direction, ['asc', 'desc'])) {
             $direction = 'asc';
         }
 
@@ -402,7 +404,7 @@ class DailyReportController extends Controller
         ];
 
         // Build query
-        $query = ProductionLog::with(['operator', 'machine', 'item', 'productionClaim'])
+        $query = ProductionLog::with(['operator', 'machine', 'item', 'productionClaim', 'workSession.claims', 'workSessionInterval'])
             ->where('production_date', $date);
 
         // Apply sorting
@@ -458,6 +460,8 @@ class DailyReportController extends Controller
             ];
         })->sortByDesc('qty')->values();
 
+        $sessionSummaries = $this->buildSessionSummaries($rows);
+
         $pdf = Pdf::loadView('daily_report.operator.pdf', [
             'rows' => $rows,
             'date' => $date,
@@ -465,12 +469,53 @@ class DailyReportController extends Controller
             'dailyTotal' => $dailyTotal,
             'operatorDailyKpi' => $operatorDailyKpi,
             'remarkBreakdown' => $remarkBreakdown,
+            'sessionSummaries' => $sessionSummaries,
         ]);
 
         // Portrait orientation as requested
         $pdf->setPaper('A4', 'portrait');
 
         return $pdf->stream("Laporan-Harian-Operator-{$date}.pdf");
+    }
+
+    /**
+     * Build per-session summaries (active OK, reject, target, work hours, achievement, kitirs)
+     * for Work Session interval projection rows displayed in Daily Report and PDF.
+     */
+    protected function buildSessionSummaries(\Illuminate\Support\Collection $rows): array
+    {
+        $sessionIds = $rows->pluck('work_session_id')->filter()->unique()->values();
+        if ($sessionIds->isEmpty()) {
+            return [];
+        }
+
+        $summaries = [];
+        foreach ($sessionIds as $sid) {
+            $sessionRows = $rows->where('work_session_id', $sid);
+            $firstRow = $sessionRows->first();
+            $session = $firstRow?->workSession;
+            $activeClaims = $session
+                ? $session->claims->whereIn('status', ['submitted', 'corrected'])->values()
+                : collect();
+
+            $totalOk = (int) $activeClaims->sum('actual_ok_qty');
+            $totalReject = (int) $activeClaims->sum('reject_qty');
+            $totalTarget = (int) $sessionRows->sum('target_qty');
+            $totalHours = round((float) $sessionRows->sum('work_hours'), 2);
+            $achievement = $totalTarget > 0 ? round(($totalOk / $totalTarget) * 100, 2) : 0.0;
+
+            $summaries[$sid] = [
+                'first_log_id' => $firstRow?->id,
+                'total_ok_qty' => $totalOk,
+                'total_reject_qty' => $totalReject,
+                'total_target_qty' => $totalTarget,
+                'total_work_hours' => $totalHours,
+                'achievement_percent' => $achievement,
+                'claims' => $activeClaims,
+            ];
+        }
+
+        return $summaries;
     }
 
     /**
@@ -496,6 +541,7 @@ class DailyReportController extends Controller
         // Calculate lock status
         $dates->transform(function ($item) {
             $item->is_locked = \App\Services\DateLockService::isLocked($item->downtime_date);
+
             return $item;
         });
 
@@ -519,7 +565,7 @@ class DailyReportController extends Controller
         return view('daily_report.downtime.show', [
             'rows' => $rows,
             'date' => $date,
-            'isLocked' => $isLocked
+            'isLocked' => $isLocked,
         ]);
     }
 
@@ -589,6 +635,7 @@ class DailyReportController extends Controller
         // Calculate lock status
         $dates->transform(function ($item) {
             $item->is_locked = \App\Services\DateLockService::isLocked($item->reject_date);
+
             return $item;
         });
 
@@ -612,7 +659,7 @@ class DailyReportController extends Controller
         return view('daily_report.reject.show', [
             'rows' => $rows,
             'date' => $date,
-            'isLocked' => $isLocked
+            'isLocked' => $isLocked,
         ]);
     }
 

@@ -10,7 +10,6 @@ use App\Models\ProductionClaim;
 use App\Models\ProductionLog;
 use App\Models\Scopes\DepartmentScope;
 use App\Models\User;
-use App\Services\DailyKpiService;
 use App\Services\Integration\KitirResolverService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -18,9 +17,7 @@ use Illuminate\Validation\ValidationException;
 
 class ProductionClaimService
 {
-    public function __construct(protected KitirResolverService $kitirResolver)
-    {
-    }
+    public function __construct(protected KitirResolverService $kitirResolver) {}
 
     /**
      * Resolve active department strictly from RBAC & authorized session context (never from request payload).
@@ -295,9 +292,15 @@ class ProductionClaimService
             ]);
         }
 
-        $timeStart = (string) ($data['time_start'] ?? substr((string) $claim->time_start, 0, 5));
-        $timeEnd = (string) ($data['time_end'] ?? substr((string) $claim->time_end, 0, 5));
-        $workHours = $this->calculateWorkHours($timeStart, $timeEnd);
+        if ($claim->work_session_id !== null) {
+            $timeStart = null;
+            $timeEnd = null;
+            $workHours = 0;
+        } else {
+            $timeStart = (string) ($data['time_start'] ?? substr((string) $claim->time_start, 0, 5));
+            $timeEnd = (string) ($data['time_end'] ?? substr((string) $claim->time_end, 0, 5));
+            $workHours = $this->calculateWorkHours($timeStart, $timeEnd);
+        }
 
         $actualOkQty = (int) ($data['actual_ok_qty'] ?? $claim->actual_ok_qty);
         $rejectQty = (int) ($data['reject_qty'] ?? $claim->reject_qty);
@@ -407,7 +410,9 @@ class ProductionClaimService
             ]);
 
             $freshClaim = $lockedClaim->fresh();
-            $this->projectClaimToProductionLog($freshClaim);
+            if ($freshClaim->work_session_id === null) {
+                $this->projectClaimToProductionLog($freshClaim);
+            }
 
             DailyKpiService::generateOperatorDaily($newDate);
             if ($oldDateStr !== $newDate) {
@@ -560,8 +565,9 @@ class ProductionClaimService
                     'process_name' => $c->process_name,
                     'operator_code' => strtoupper($c->operator_code),
                     'operator_name' => $c->operator?->name ?? strtoupper($c->operator_code),
-                    'time_start' => substr((string) $c->time_start, 0, 5),
-                    'time_end' => substr((string) $c->time_end, 0, 5),
+                    'time_start' => $c->time_start !== null ? substr((string) $c->time_start, 0, 5) : null,
+                    'time_end' => $c->time_end !== null ? substr((string) $c->time_end, 0, 5) : null,
+                    'work_session_id' => $c->work_session_id,
                     'work_hours' => $c->work_hours,
                     'reference_qty' => $c->reference_qty,
                     'actual_ok_qty' => $c->actual_ok_qty,
@@ -619,7 +625,7 @@ class ProductionClaimService
 
         $mirror = $claim->heatNumberMirror;
         $remark = $claim->reject_qty > 0
-            ? "Reject: {$claim->reject_qty} pcs" . ($claim->reject_reason ? " ({$claim->reject_reason})" : '')
+            ? "Reject: {$claim->reject_qty} pcs".($claim->reject_reason ? " ({$claim->reject_reason})" : '')
             : null;
         $note = $claim->override_reason ? "Override: {$claim->override_reason}" : null;
 

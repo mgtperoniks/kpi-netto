@@ -2,16 +2,17 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Model;
-
 use App\Traits\HasDepartmentScope;
+use Illuminate\Database\Eloquent\Model;
 
 class ProductionLog extends Model
 {
-    use HasDepartmentScope, \App\Traits\LoggableTrait;
+    use \App\Traits\LoggableTrait, HasDepartmentScope;
 
     protected $fillable = [
         'production_claim_id',
+        'work_session_id',
+        'work_session_interval_id',
         'department_code',
         'production_date',
         'shift',
@@ -43,6 +44,7 @@ class ProductionLog extends Model
     {
         return strtoupper($value);
     }
+
     public function getOperatorCodeAttribute($value)
     {
         return strtoupper($value);
@@ -67,5 +69,15 @@ class ProductionLog extends Model
     {
         return $this->belongsTo(MdOperatorMirror::class, 'operator_code', 'code')
             ->withoutGlobalScope(\App\Models\Scopes\DepartmentScope::class);
+    }
+
+    public function workSession()
+    {
+        return $this->belongsTo(OperatorWorkSession::class, 'work_session_id');
+    }
+
+    public function workSessionInterval()
+    {
+        return $this->belongsTo(OperatorWorkInterval::class, 'work_session_interval_id');
     }
 }

@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Exports\OperatorKpiExport;
 use App\Models\DailyKpiOperator;
-use App\Models\KpiExport;
 use App\Models\MdItemMirror;
 use App\Models\MdMachineMirror;
 use App\Models\MdOperatorMirror;
@@ -225,8 +224,8 @@ class AutoExportDailyKpiTest extends TestCase
 
         Excel::assertStored("exports/{$targetDate}/kpi_operator_{$targetDate}.xlsx", function (OperatorKpiExport $export) use ($targetDate) {
             $rows = $export->collection();
-            $operators = $rows->pluck('operator')->all();
-            $dates = $rows->pluck('tanggal')->map(fn ($d) => substr((string) $d, 0, 10))->unique()->values()->all();
+            $operators = $rows->pluck('operator_name')->all();
+            $dates = $rows->pluck('production_date')->map(fn ($d) => substr((string) $d, 0, 10))->unique()->values()->all();
 
             return $rows->count() === 2
                 && in_array('Operator Satu', $operators, true)

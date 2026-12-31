@@ -4132,3 +4132,22 @@ mysqldump: [Warning] Using a password on the command line interface can be insec
 [2026-12-29 16:30:06] [SUCCESS]    SINKRONISASI NETTO SELESAI - DATA TERBARU!
 [2026-12-29 16:30:06] [INFO] ============================================
 [2026-12-29 16:30:06] [INFO] 
+[2026-12-30 16:30:01] [INFO] ============================================
+[2026-12-30 16:30:01] [INFO]    PRODUCTION TO LOCAL DB SYNC SCRIPT (NETTO)
+[2026-12-30 16:30:01] [INFO] ============================================
+[2026-12-30 16:30:01] [INFO] 
+[2026-12-30 16:30:01] [INFO] >>> SINKRONISASI DATABASE: kpi_netto
+[2026-12-30 16:30:01] [INFO] Mengekspor kpi_netto dari container masterdatakpi-db di server...
+mysqldump: [Warning] Using a password on the command line interface can be insecure.
+[2026-12-30 16:30:02] [INFO] Mendownload prod_kpi_netto_20261230_163001.sql...
+[2026-12-30 16:30:03] [INFO] Menginput data ke MySQL Lokal (Laragon)...
+[2026-12-30 16:30:03] [INFO] Menjalankan import menggunakan CMD redirection...
+[2026-12-30 16:30:05] [SUCCESS] Sinkronisasi kpi_netto SELESAI!
+[2026-12-30 16:30:05] [INFO] Membersihkan file temporary di server...
+[2026-12-30 16:30:05] [INFO] 
+[2026-12-30 16:30:05] [INFO] Membersihkan backup lama di lokal ( > 7 hari)...
+[2026-12-30 16:30:05] [INFO] 
+[2026-12-30 16:30:05] [INFO] ============================================
+[2026-12-30 16:30:05] [SUCCESS]    SINKRONISASI NETTO SELESAI - DATA TERBARU!
+[2026-12-30 16:30:05] [INFO] ============================================
+[2026-12-30 16:30:05] [INFO] 

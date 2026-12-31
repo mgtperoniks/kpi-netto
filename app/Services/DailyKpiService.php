@@ -2,12 +2,15 @@
 
 namespace App\Services;
 
-use App\Models\ProductionLog;
-use App\Models\ProcessTarget;
-use App\Models\DailyKpiOperator;
 use App\Models\DailyKpiMachine;
+use App\Models\DailyKpiOperator;
+use App\Models\OperatorWorkInterval;
+use App\Models\ProcessTarget;
+use App\Models\ProductionClaim;
+use App\Models\ProductionLog;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class DailyKpiService
 {
@@ -29,10 +32,36 @@ class DailyKpiService
             ->where('month', $month)
             ->where('year', $year)
             ->get()
-            ->keyBy(fn ($pt) => trim((string) $pt->department_code) . '|' . strtolower(trim((string) $pt->process_name)));
+            ->keyBy(fn ($pt) => trim((string) $pt->department_code).'|'.strtolower(trim((string) $pt->process_name)));
+
+        // Preload active ProductionClaim totals grouped by work_session_id (actual OK & reject)
+        $sessionIds = $logs->pluck('work_session_id')->filter()->unique()->values()->all();
+        $sessionClaimTotals = collect();
+        $sessionIntervalsMap = collect();
+
+        if (! empty($sessionIds) && Schema::hasTable('production_claims')) {
+            $sessionClaimTotals = ProductionClaim::withoutGlobalScopes()
+                ->whereIn('work_session_id', $sessionIds)
+                ->whereIn('status', ['submitted', 'corrected'])
+                ->select(
+                    'work_session_id',
+                    DB::raw('SUM(actual_ok_qty) as total_ok_qty'),
+                    DB::raw('SUM(reject_qty) as total_reject_qty')
+                )
+                ->groupBy('work_session_id')
+                ->get()
+                ->keyBy('work_session_id');
+
+            $intervalIds = $logs->pluck('work_session_interval_id')->filter()->unique()->values()->all();
+            if (! empty($intervalIds)) {
+                $sessionIntervalsMap = OperatorWorkInterval::whereIn('id', $intervalIds)
+                    ->get()
+                    ->keyBy('id');
+            }
+        }
 
         $groupedByOperator = $logs->groupBy(function (ProductionLog $log) {
-            return trim((string) $log->department_code) . '|' . strtoupper(trim((string) $log->operator_code));
+            return trim((string) $log->department_code).'|'.strtoupper(trim((string) $log->operator_code));
         });
 
         $summaries = collect();
@@ -44,6 +73,7 @@ class DailyKpiService
 
             $totalWorkSeconds = 0;
             $totalActualQty = 0;
+            $totalRejectQty = 0;
             $totalTargetFloat = 0.0;
 
             $groupedByProcess = $operatorLogs->groupBy(
@@ -51,10 +81,23 @@ class DailyKpiService
             );
 
             foreach ($groupedByProcess as $procKey => $processLogs) {
-                $processActual = (int) $processLogs->sum('actual_qty');
-                $processWorkSeconds = self::calculateMergedWorkSeconds($processLogs);
+                $legacyActual = (int) $processLogs->whereNull('work_session_id')->sum('actual_qty');
 
-                $ptKey = trim((string) $deptCode) . '|' . $procKey;
+                $procSessionIds = $processLogs->pluck('work_session_id')->filter()->unique()->values();
+                $sessionActual = 0;
+                $sessionReject = 0;
+                foreach ($procSessionIds as $sid) {
+                    $totals = $sessionClaimTotals->get($sid);
+                    if ($totals) {
+                        $sessionActual += (int) $totals->total_ok_qty;
+                        $sessionReject += (int) $totals->total_reject_qty;
+                    }
+                }
+
+                $processActual = $legacyActual + $sessionActual;
+                $processWorkSeconds = self::calculateMergedWorkSeconds($processLogs, $sessionIntervalsMap);
+
+                $ptKey = trim((string) $deptCode).'|'.$procKey;
                 $processTarget = $processTargets->get($ptKey);
 
                 if ($processTarget && (int) $processTarget->target_qty > 0) {
@@ -67,6 +110,7 @@ class DailyKpiService
 
                 $totalWorkSeconds += $processWorkSeconds;
                 $totalActualQty += $processActual;
+                $totalRejectQty += $sessionReject;
                 $totalTargetFloat += $processTargetFloat;
             }
 
@@ -83,6 +127,7 @@ class DailyKpiService
                 'total_work_hours' => $totalWorkHours,
                 'total_target_qty' => $totalTargetQtyInt,
                 'total_actual_qty' => $totalActualQty,
+                'total_reject_qty' => $totalRejectQty,
                 'kpi_percent' => $kpiPercent,
             ]);
         }
@@ -110,6 +155,7 @@ class DailyKpiService
         }
 
         $logs = ProductionLog::where('production_date', $date)->get();
+
         return self::computeOperatorSummaries($logs, $date);
     }
 
@@ -148,6 +194,7 @@ class DailyKpiService
             DailyKpiOperator::withoutGlobalScopes()
                 ->where('kpi_date', $date)
                 ->delete();
+
             return;
         }
 
@@ -155,7 +202,7 @@ class DailyKpiService
         $activeKeys = [];
 
         foreach ($summaries as $summary) {
-            $activeKeys[] = trim((string) $summary['department_code']) . '|' . $summary['operator_code'];
+            $activeKeys[] = trim((string) $summary['department_code']).'|'.$summary['operator_code'];
 
             DailyKpiOperator::withoutGlobalScopes()->updateOrCreate(
                 [
@@ -178,7 +225,7 @@ class DailyKpiService
             ->get();
 
         foreach ($existingRecords as $existing) {
-            $key = trim((string) $existing->department_code) . '|' . strtoupper(trim((string) $existing->operator_code));
+            $key = trim((string) $existing->department_code).'|'.strtoupper(trim((string) $existing->operator_code));
             if (! in_array($key, $activeKeys, true)) {
                 $existing->delete();
             }
@@ -189,12 +236,19 @@ class DailyKpiService
      * Merge overlapping or touching time intervals within a single process group
      * so overlapping kitirs do not double-count operator work hours.
      */
-    protected static function calculateMergedWorkSeconds(Collection $logs): int
+    protected static function calculateMergedWorkSeconds(Collection $logs, ?Collection $sessionIntervalsMap = null): int
     {
-        $intervals = [];
+        $absoluteIntervals = [];
+        $legacyIntervals = [];
         $fallbackSeconds = 0;
 
         foreach ($logs as $log) {
+            if ($log->work_session_interval_id !== null && $sessionIntervalsMap && $sessionIntervalsMap->has($log->work_session_interval_id)) {
+                $absoluteIntervals[] = $sessionIntervalsMap->get($log->work_session_interval_id);
+
+                continue;
+            }
+
             $startSec = self::parseTimeToSeconds($log->time_start);
             $endSec = self::parseTimeToSeconds($log->time_end);
 
@@ -203,7 +257,7 @@ class DailyKpiService
                     $endSec += 86400; // Cross-day shift support
                 }
                 if ($endSec > $startSec) {
-                    $intervals[] = [$startSec, $endSec];
+                    $legacyIntervals[] = [$startSec, $endSec];
                 }
             } else {
                 $workHours = (float) ($log->work_hours ?? 0);
@@ -213,25 +267,31 @@ class DailyKpiService
             }
         }
 
-        if (empty($intervals)) {
-            return $fallbackSeconds;
+        $totalSeconds = $fallbackSeconds;
+
+        if (! empty($absoluteIntervals)) {
+            $calculator = app(WorkDurationCalculator::class);
+            $totalSeconds += $calculator->calculateMergedWorkSeconds($absoluteIntervals);
         }
 
-        usort($intervals, fn (array $a, array $b) => $a[0] <=> $b[0]);
+        if (empty($legacyIntervals)) {
+            return $totalSeconds;
+        }
 
-        $merged = [$intervals[0]];
-        $count = count($intervals);
+        usort($legacyIntervals, fn (array $a, array $b) => $a[0] <=> $b[0]);
+
+        $merged = [$legacyIntervals[0]];
+        $count = count($legacyIntervals);
 
         for ($i = 1; $i < $count; $i++) {
             $lastIndex = count($merged) - 1;
-            if ($intervals[$i][0] <= $merged[$lastIndex][1]) {
-                $merged[$lastIndex][1] = max($merged[$lastIndex][1], $intervals[$i][1]);
+            if ($legacyIntervals[$i][0] <= $merged[$lastIndex][1]) {
+                $merged[$lastIndex][1] = max($merged[$lastIndex][1], $legacyIntervals[$i][1]);
             } else {
-                $merged[] = $intervals[$i];
+                $merged[] = $legacyIntervals[$i];
             }
         }
 
-        $totalSeconds = $fallbackSeconds;
         foreach ($merged as [$start, $end]) {
             $totalSeconds += ($end - $start);
         }
@@ -312,4 +372,3 @@ class DailyKpiService
             ->delete();
     }
 }
-

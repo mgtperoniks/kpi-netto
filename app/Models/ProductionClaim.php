@@ -12,6 +12,8 @@ class ProductionClaim extends Model
     protected $table = 'production_claims';
 
     protected $fillable = [
+        'work_session_id',
+        'work_session_item_id',
         'department_code',
         'traveler_number',
         'heat_number_mirror_id',
@@ -72,5 +74,15 @@ class ProductionClaim extends Model
     public function productionLog()
     {
         return $this->hasOne(ProductionLog::class, 'production_claim_id');
+    }
+
+    public function workSession()
+    {
+        return $this->belongsTo(OperatorWorkSession::class, 'work_session_id');
+    }
+
+    public function workSessionItem()
+    {
+        return $this->belongsTo(OperatorWorkSessionItem::class, 'work_session_item_id');
     }
 }

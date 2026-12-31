@@ -206,6 +206,8 @@
                             <td class="px-4 py-4">
                                 @if($row->machine_code)
                                     <span class="bg-gray-100 text-gray-700 px-2 py-1 rounded text-xs font-mono font-bold">{{ $row->machine_code }}</span>
+                                @elseif($row->work_session_id)
+                                    <span class="bg-indigo-100 text-indigo-700 px-2 py-1 rounded text-xs font-mono font-bold">SESSION #{{ $row->work_session_id }}</span>
                                 @elseif($row->production_claim_id)
                                     <span class="bg-emerald-100 text-emerald-700 px-2 py-1 rounded text-xs font-mono font-bold">KITIR</span>
                                 @else
@@ -217,8 +219,18 @@
                                     {{ $row->item->name ?? $row->item_code }}
                                     @if($row->production_claim_id)
                                         <span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-100 text-blue-700">Claim</span>
+                                    @elseif($row->work_session_id)
+                                        <span class="ml-1 inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-indigo-100 text-indigo-700">Work Session</span>
                                     @endif
                                 </div>
+                                @if($row->work_session_id && isset($sessionSummaries[$row->work_session_id]) && $sessionSummaries[$row->work_session_id]['first_log_id'] === $row->id)
+                                    @php $ss = $sessionSummaries[$row->work_session_id]; @endphp
+                                    <div class="text-xs text-slate-600 mt-1 space-y-0.5">
+                                        @foreach($ss['claims'] as $sc)
+                                            <div>• <span class="font-mono">{{ $sc->traveler_number }}</span> ({{ $sc->actual_ok_qty }} OK @if($sc->reject_qty > 0), <span class="text-red-600">{{ $sc->reject_qty }} Reject</span>@endif)</div>
+                                        @endforeach
+                                    </div>
+                                @endif
                                 @if($row->productionClaim && $row->productionClaim->item_name)
                                     <div class="text-xs font-semibold text-gray-700 mt-0.5">{{ $row->productionClaim->item_name }}</div>
                                 @endif
@@ -246,23 +258,49 @@
                                 {{ $row->target_qty }}
                             </td>
                             <td class="px-4 py-4 text-right font-bold text-gray-800">
-                                {{ $row->actual_qty }}
+                                @if($row->work_session_id && isset($sessionSummaries[$row->work_session_id]))
+                                    @php $ss = $sessionSummaries[$row->work_session_id]; @endphp
+                                    @if($ss['first_log_id'] === $row->id)
+                                        {{ $ss['total_ok_qty'] }}
+                                        @if($ss['total_reject_qty'] > 0)
+                                            <div class="text-[10px] text-red-500 font-normal">Reject: {{ $ss['total_reject_qty'] }}</div>
+                                        @endif
+                                    @else
+                                        <span class="text-xs text-slate-400">(Interval)</span>
+                                    @endif
+                                @else
+                                    {{ $row->actual_qty }}
+                                @endif
                             </td>
                             <td class="px-4 py-4 text-center">
                                 @php
+                                    $rowAch = $row->achievement_percent;
+                                    $isSecondaryInterval = false;
+                                    if ($row->work_session_id && isset($sessionSummaries[$row->work_session_id])) {
+                                        $ss = $sessionSummaries[$row->work_session_id];
+                                        if ($ss['first_log_id'] === $row->id) {
+                                            $rowAch = $ss['achievement_percent'];
+                                        } else {
+                                            $isSecondaryInterval = true;
+                                        }
+                                    }
                                     $kpiClass = 'bg-red-100 text-red-700';
-                                    if ($row->achievement_percent >= 100)
+                                    if ($rowAch >= 100)
                                         $kpiClass = 'bg-green-100 text-green-700';
-                                    elseif ($row->achievement_percent >= 85)
+                                    elseif ($rowAch >= 85)
                                         $kpiClass = 'bg-orange-100 text-orange-700';
                                 @endphp
-                                <span
-                                    class="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-xs font-bold {{ $kpiClass }}">
-                                    {{ $row->achievement_percent }}%
-                                </span>
+                                @if($isSecondaryInterval)
+                                    <span class="text-xs text-slate-400">-</span>
+                                @else
+                                    <span
+                                        class="inline-flex items-center justify-center px-2 py-0.5 rounded-full text-xs font-bold {{ $kpiClass }}">
+                                        {{ $rowAch }}%
+                                    </span>
+                                @endif
                             </td>
                             <td class="px-4 py-4 text-center">
-                                @if($row->production_claim_id)
+                                @if($row->production_claim_id || $row->work_session_id)
                                     <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-blue-50 text-blue-700 border border-blue-200" title="Kelola melalui halaman Production Claim">
                                         Via Claim
                                     </span>

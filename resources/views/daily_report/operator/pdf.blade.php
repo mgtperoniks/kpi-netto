@@ -162,11 +162,18 @@
                         <strong>{{ $row->operator->name ?? $row->operator_code }}</strong><br>
                         <small>{{ $row->operator_code }}</small>
                     </td>
-                    <td class="col-mc">{{ $row->machine_code ?? ($row->production_claim_id ? 'KITIR' : '-') }}</td>
+                    <td class="col-mc">{{ $row->machine_code ?? ($row->work_session_id ? 'SESSION' : ($row->production_claim_id ? 'KITIR' : '-')) }}</td>
                     <td>
                         <strong>{{ $row->item->name ?? $row->item_code }}</strong>
                         @if($row->production_claim_id)
                             <small>[Claim]</small>
+                        @elseif($row->work_session_id)
+                            <small>[Session #{{ $row->work_session_id }}]</small>
+                        @endif
+                        @if($row->work_session_id && isset($sessionSummaries[$row->work_session_id]) && $sessionSummaries[$row->work_session_id]['first_log_id'] === $row->id)
+                            @foreach($sessionSummaries[$row->work_session_id]['claims'] as $sc)
+                                <br><small>{{ $sc->traveler_number }}: {{ $sc->actual_ok_qty }} OK @if($sc->reject_qty > 0)(Reject: {{ $sc->reject_qty }})@endif</small>
+                            @endforeach
                         @endif
                         @if($row->productionClaim && $row->productionClaim->item_name)
                             <br>{{ $row->productionClaim->item_name }}
@@ -190,13 +197,30 @@
                             {{ \Carbon\Carbon::parse($row->time_end)->format('H:i') }}</small>
                     </td>
                     <td class="col-num">{{ $row->target_qty }}</td>
-                    <td class="col-num">{{ $row->actual_qty }}</td>
+                    <td class="col-num">
+                        @if($row->work_session_id && isset($sessionSummaries[$row->work_session_id]))
+                            @php $ss = $sessionSummaries[$row->work_session_id]; @endphp
+                            {{ $ss['first_log_id'] === $row->id ? $ss['total_ok_qty'] : '-' }}
+                        @else
+                            {{ $row->actual_qty }}
+                        @endif
+                    </td>
                     <td class="col-kpi">
                         @php
+                            $rowAch = $row->achievement_percent;
+                            $isSecondary = false;
+                            if ($row->work_session_id && isset($sessionSummaries[$row->work_session_id])) {
+                                $ss = $sessionSummaries[$row->work_session_id];
+                                if ($ss['first_log_id'] === $row->id) {
+                                    $rowAch = $ss['achievement_percent'];
+                                } else {
+                                    $isSecondary = true;
+                                }
+                            }
                             $class = 'kpi-bad';
-                            if ($row->achievement_percent >= 100)
+                            if ($rowAch >= 100)
                                 $class = 'kpi-good';
-                            elseif ($row->achievement_percent >= 85)
+                            elseif ($rowAch >= 85)
                                 $class = 'kpi-mid';
 
                             $opKey = strtoupper(trim((string) $row->operator_code));
@@ -212,7 +236,11 @@
                             elseif ($opAvg >= 85)
                                 $avgClass = 'kpi-mid';
                         @endphp
-                        <span class="{{ $class }}">{{ $row->achievement_percent }}%</span>
+                        @if($isSecondary)
+                            <span style="color:#888">-</span>
+                        @else
+                            <span class="{{ $class }}">{{ $rowAch }}%</span>
+                        @endif
                         <div style="margin-top: 4px; border-top: 1px dotted #ccc; padding-top: 4px;">
                             <span style="font-size: 7.5pt; color: #888;">Rata2 Harian</span><br>
                             <span class="{{ $avgClass }}"
