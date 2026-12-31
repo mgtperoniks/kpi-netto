@@ -285,6 +285,14 @@ class WorkSessionUiTest extends TestCase
             ->assertSee('Session Header')
             ->assertSee('Work Interval')
             ->assertSee('Scan Kitir')
+            ->assertSee('Aktifkan Kamera')
+            ->assertSee('Tambah Manual')
+            ->assertSee('Tutup Kamera')
+            ->assertSee('ws-scanner-video')
+            ->assertSee('addKitirByCode')
+            ->assertSee('startScanner')
+            ->assertSee('stopScanner')
+            ->assertSee('Kamera Gagal Diaktifkan')
             ->assertSee('Submit Session');
 
         // Legacy workflow remains accessible

@@ -337,19 +337,27 @@
                     </div>
 
                     {{-- Scanner Box --}}
-                    <div x-show="canEditSession" class="bg-blue-50/60 border border-blue-200 rounded-2xl p-3.5 space-y-2">
+                    <div x-show="canEditSession" class="bg-blue-50/60 border border-blue-200 rounded-2xl p-3.5 space-y-2.5">
                         <label for="kitir-scanner-input" class="block text-xs font-bold text-blue-900">Masukkan / Scan Nomor Kitir</label>
-                        <div class="flex flex-col sm:flex-row gap-2">
+                        <div class="flex flex-col gap-2">
                             <input id="kitir-scanner-input" x-ref="scannerInput" type="text" x-model="scanInput"
-                                @keydown.enter.prevent="scanKitir()"
+                                @keydown.enter.prevent="addManualKitir()"
                                 placeholder="Contoh: PFKTR-20261228-0042"
                                 autocomplete="off"
-                                class="flex-1 rounded-xl border border-blue-200 bg-white px-3.5 py-3 text-base sm:text-sm font-mono font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 min-h-[48px]">
-                            <button type="button" @click="scanKitir()" :disabled="scanningKitir || !scanInput.trim()"
-                                class="sm:w-auto min-h-[48px] px-5 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm">
-                                <span class="material-icons-round text-xl">qr_code_scanner</span>
-                                <span x-text="scanningKitir ? 'Scanning...' : 'Scan / Tambah'"></span>
-                            </button>
+                                class="w-full rounded-xl border border-blue-200 bg-white px-3.5 py-3 text-base sm:text-sm font-mono font-semibold text-slate-800 focus:ring-2 focus:ring-blue-500 focus:border-blue-500 min-h-[48px]">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <button type="button" @click="scannerOpen ? stopScanner() : startScanner()"
+                                    class="min-h-[48px] px-4 py-3 rounded-xl font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors"
+                                    :class="scannerOpen ? 'bg-red-600 hover:bg-red-700 text-white' : 'bg-slate-800 hover:bg-slate-900 text-white'">
+                                    <span class="material-icons-round text-xl" x-text="scannerOpen ? 'videocam_off' : 'photo_camera'"></span>
+                                    <span x-text="scannerOpen ? 'Tutup Kamera' : 'Aktifkan Kamera'"></span>
+                                </button>
+                                <button type="button" @click="addManualKitir()" :disabled="scanningKitir || !scanInput.trim()"
+                                    class="min-h-[48px] px-4 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-colors">
+                                    <span class="material-icons-round text-xl">add_box</span>
+                                    <span x-text="scanningKitir ? 'Menambahkan...' : 'Tambah Manual'"></span>
+                                </button>
+                            </div>
                         </div>
                     </div>
 
@@ -551,6 +559,57 @@
                 </div>
             </div>
         </div>
+
+        {{-- Camera QR / Barcode Scanner Modal --}}
+        <div x-show="scannerOpen" x-cloak style="display: none;"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-4">
+            <div class="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-slate-900 text-white rounded-3xl shadow-2xl border border-slate-800 flex flex-col">
+                <div class="p-3.5 sm:p-4 border-b border-slate-800 flex items-center justify-between shrink-0">
+                    <div class="flex items-center gap-2">
+                        <span class="material-icons-round text-blue-400">qr_code_scanner</span>
+                        <h3 class="font-bold text-sm sm:text-base">Kamera Scan Kitir</h3>
+                    </div>
+                    <button type="button" @click="stopScanner()"
+                        class="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1 min-h-[40px]">
+                        <span class="material-icons-round text-base">close</span>
+                        <span>Tutup Kamera</span>
+                    </button>
+                </div>
+
+                <div class="relative bg-black min-h-[220px] sm:min-h-[280px] max-h-[55dvh] flex items-center justify-center overflow-hidden">
+                    <video id="ws-scanner-video" autoplay playsinline muted class="w-full h-full object-cover"></video>
+
+                    <div x-show="!cameraError" class="absolute inset-0 flex items-center justify-center p-4 pointer-events-none">
+                        <div class="w-56 h-36 border-2 border-blue-400/80 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.4)]"></div>
+                    </div>
+
+                    <div x-show="cameraError" x-cloak class="absolute inset-0 bg-slate-900/95 flex flex-col items-center justify-center p-5 text-center space-y-3">
+                        <span class="material-icons-round text-4xl text-red-400">videocam_off</span>
+                        <p class="text-sm font-bold text-red-300">Kamera Gagal Diaktifkan</p>
+                        <p class="text-xs text-slate-300" x-text="cameraErrorMessage"></p>
+                    </div>
+                </div>
+
+                <div class="p-3.5 sm:p-4 space-y-2.5 text-xs">
+                    <p class="text-slate-300 font-medium" x-text="scannerStatusText"></p>
+                    <div x-show="scannerFeedback" x-cloak
+                        class="p-2.5 rounded-xl border font-semibold"
+                        :class="{
+                            'bg-emerald-950/80 border-emerald-700 text-emerald-300': scannerFeedbackType === 'success',
+                            'bg-amber-950/80 border-amber-700 text-amber-300': scannerFeedbackType === 'warning',
+                            'bg-red-950/80 border-red-700 text-red-300': scannerFeedbackType === 'error',
+                        }"
+                        x-text="scannerFeedback"></div>
+                    <div class="flex items-center justify-between pt-1">
+                        <span class="text-slate-400" x-text="'Total di Cart: ' + (session?.items_count ?? 0) + ' kitir'"></span>
+                        <button type="button" @click="stopScanner()"
+                            class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs">
+                            Tutup Kamera
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 @endsection
 
@@ -589,6 +648,16 @@ function workSessionApp(config) {
 
         scanInput: '',
         scanningKitir: false,
+        scannerOpen: false,
+        scannerStream: null,
+        scannerRafId: null,
+        scannerCooldownUntil: 0,
+        cameraError: false,
+        cameraErrorMessage: '',
+        scannerStatusText: '',
+        scannerFeedback: '',
+        scannerFeedbackType: 'success',
+        lifecycleBound: false,
 
         itemTimers: {},
         itemQueues: {},
@@ -634,6 +703,11 @@ function workSessionApp(config) {
         },
 
         async init() {
+            if (!this.lifecycleBound) {
+                this.lifecycleBound = true;
+                window.addEventListener('pagehide', () => this.stopScanner());
+                window.addEventListener('beforeunload', () => this.stopScanner());
+            }
             await Promise.all([this.loadLookups(), this.loadDrafts(1)]);
             const params = new URLSearchParams(window.location.search);
             const sessionId = params.get('session');
@@ -850,9 +924,107 @@ function workSessionApp(config) {
             }
         },
 
-        async scanKitir() {
-            const code = (this.scanInput || '').trim();
-            if (!this.session || !code) return;
+        async startScanner() {
+            this.stopScanner();
+            this.cameraError = false;
+            this.cameraErrorMessage = '';
+            this.scannerFeedback = '';
+            this.scannerOpen = true;
+            this.scannerStatusText = 'Meminta izin & menghubungkan kamera belakang...';
+
+            this.$nextTick(async () => {
+                const video = document.getElementById('ws-scanner-video');
+                if (!video) return;
+
+                if (!window.BarcodeDetector) {
+                    this.cameraError = true;
+                    this.cameraErrorMessage = 'Browser ini tidak mendukung BarcodeDetector native. Gunakan Tambah Manual.';
+                    this.setAlert('error', this.cameraErrorMessage);
+                    return;
+                }
+
+                try {
+                    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                        throw new Error('Browser tidak mendukung akses kamera web.');
+                    }
+
+                    this.scannerStream = await navigator.mediaDevices.getUserMedia({
+                        video: {
+                            facingMode: { ideal: 'environment' },
+                            width: { ideal: 1280 },
+                            height: { ideal: 720 },
+                        },
+                        audio: false,
+                    });
+
+                    video.srcObject = this.scannerStream;
+                    await video.play();
+                    this.scannerStatusText = 'Arahkan kamera ke QR / Barcode Kitir...';
+                    this.startBarcodeDetection(video);
+                } catch (err) {
+                    this.cameraError = true;
+                    if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+                        this.cameraErrorMessage = 'Izin kamera ditolak. Berikan izin kamera di browser atau gunakan Tambah Manual.';
+                    } else {
+                        this.cameraErrorMessage = err.message || 'Kamera tidak dapat dimulai.';
+                    }
+                    this.setAlert('error', this.cameraErrorMessage);
+                }
+            });
+        },
+
+        startBarcodeDetection(video) {
+            const detector = new window.BarcodeDetector({
+                formats: ['qr_code', 'code_128', 'code_39', 'ean_13'],
+            });
+
+            const detectFrame = async () => {
+                if (!this.scannerOpen) return;
+
+                if (!this.scanningKitir && Date.now() >= this.scannerCooldownUntil && video.readyState === video.HAVE_ENOUGH_DATA) {
+                    try {
+                        const barcodes = await detector.detect(video);
+                        if (barcodes.length > 0) {
+                            const rawCode = (barcodes[0].rawValue || '').trim();
+                            if (rawCode !== '') {
+                                this.scannerCooldownUntil = Date.now() + 1500;
+                                await this.addKitirByCode(rawCode, { fromCamera: true });
+                            }
+                        }
+                    } catch (e) {}
+                }
+
+                if (this.scannerOpen) {
+                    this.scannerRafId = requestAnimationFrame(detectFrame);
+                }
+            };
+
+            this.scannerRafId = requestAnimationFrame(detectFrame);
+        },
+
+        stopScanner() {
+            if (this.scannerRafId !== null) {
+                cancelAnimationFrame(this.scannerRafId);
+                this.scannerRafId = null;
+            }
+            if (this.scannerStream) {
+                this.scannerStream.getTracks().forEach(track => track.stop());
+                this.scannerStream = null;
+            }
+            const video = document.getElementById('ws-scanner-video');
+            if (video) {
+                video.srcObject = null;
+            }
+            this.scannerOpen = false;
+        },
+
+        async addManualKitir() {
+            await this.addKitirByCode(this.scanInput, { fromCamera: false });
+        },
+
+        async addKitirByCode(rawCode, { fromCamera = false } = {}) {
+            const code = (rawCode || '').trim();
+            if (!this.session || !code || this.scanningKitir) return;
             this.scanningKitir = true;
             this.saveState = 'saving';
             this.alertMessage = '';
@@ -865,20 +1037,32 @@ function workSessionApp(config) {
                 if (data.requires_override && data.item?.id) {
                     this.overrideRequiredIds[data.item.id] = true;
                 }
-                this.scanInput = '';
+                if (!fromCamera) {
+                    this.scanInput = '';
+                }
                 this.saveState = 'saved';
                 if (data.duplicate) {
-                    this.setAlert('warning', `Kitir ${code.toUpperCase()} sudah ada di cart (tidak diduplikasi).`);
+                    const msg = `Kitir ${code.toUpperCase()} sudah ada di cart (tidak diduplikasi).`;
+                    this.setAlert('warning', msg);
+                    this.scannerFeedbackType = 'warning';
+                    this.scannerFeedback = msg;
                 } else {
-                    this.setAlert('success', `Kitir ${data.item.traveler_number} ditambahkan ke cart.`);
+                    const msg = `Kitir ${data.item.traveler_number} ditambahkan ke cart.`;
+                    this.setAlert('success', msg);
+                    this.scannerFeedbackType = 'success';
+                    this.scannerFeedback = msg;
                 }
                 this.loadDrafts(this.draftMeta.current_page);
             } catch (e) {
                 this.saveState = 'error';
                 this.setAlert('error', e.message);
+                this.scannerFeedbackType = 'error';
+                this.scannerFeedback = e.message;
             } finally {
                 this.scanningKitir = false;
-                this.$nextTick(() => this.$refs.scannerInput?.focus());
+                if (!fromCamera) {
+                    this.$nextTick(() => this.$refs.scannerInput?.focus());
+                }
             }
         },
 
