@@ -434,4 +434,184 @@ class WorkSessionUiTest extends TestCase
 
         $this->assertSame($first->json('session.id'), $second->json('session.id'));
     }
+
+    public function test_save_to_draft_ui_sync_and_camera_confirmation_controls_are_present(): void
+    {
+        $this->actingAs($this->spvFitting);
+
+        $this->get('/production/work-session')
+            ->assertStatus(200)
+            ->assertSee('Simpan ke Draft')
+            ->assertSee('saveToDraft()')
+            ->assertSee('Draft berhasil disimpan.')
+            ->assertSee('draftLoadSeq')
+            ->assertSee('retryFailedSaves()')
+            ->assertSee('showScanConfirmModal')
+            ->assertSee('ditemukan. Tambahkan ke keranjang?')
+            ->assertSee('Ya, Tambahkan')
+            ->assertSee('Tidak')
+            ->assertSee('confirmScannedKitir()')
+            ->assertSee('cancelScannedKitir()');
+    }
+
+    public function test_save_to_draft_persists_without_creating_claims_and_reopen_loads_all_data(): void
+    {
+        $this->actingAs($this->spvFitting);
+
+        $sessionId = $this->postJson('/production/work-sessions', [
+            'production_date' => $this->today,
+            'operator_code' => 'heru',
+            'process_id' => $this->procGerinda->id,
+        ])->assertStatus(201)->json('session.id');
+
+        $this->postJson("/production/work-sessions/{$sessionId}/intervals", [
+            'time_start' => '07:00',
+            'time_end' => '10:00',
+        ])->assertStatus(201);
+
+        $item = $this->postJson("/production/work-sessions/{$sessionId}/items", [
+            'traveler_number' => 'PFKTR-001',
+        ])->assertStatus(201)->json('item');
+
+        // Validation failure (missing override_reason when exceeding ref) -> does not succeed, allows retry
+        $this->patchJson("/production/work-sessions/{$sessionId}/items/{$item['id']}", [
+            'actual_ok_qty' => 150,
+            'reject_qty' => 0,
+        ])->assertStatus(422);
+
+        // Manual retry with valid qty succeeds
+        $this->patchJson("/production/work-sessions/{$sessionId}/items/{$item['id']}", [
+            'actual_ok_qty' => 85,
+            'reject_qty' => 5,
+            'reject_reason' => 'Scratch',
+        ])->assertStatus(200);
+
+        // Draft list has exactly 1 draft with accurate totals and metadata
+        $draftList = $this->getJson('/production/work-sessions?status=DRAFT')
+            ->assertStatus(200)
+            ->assertJsonPath('meta.total', 1);
+
+        $this->assertCount(1, $draftList->json('data'));
+        $this->assertSame($sessionId, $draftList->json('data.0.id'));
+        $this->assertSame('HERU', $draftList->json('data.0.operator_code'));
+        $this->assertSame($this->procGerinda->process_name, $draftList->json('data.0.process_name'));
+        $this->assertSame($this->today, $draftList->json('data.0.production_date'));
+        $this->assertSame(1, $draftList->json('data.0.intervals_count'));
+        $this->assertSame(1, $draftList->json('data.0.items_count'));
+        $this->assertSame(85, $draftList->json('data.0.total_ok_qty'));
+
+        // Reopen draft loads saved intervals and kitirs; no ProductionClaim or ProductionLog created yet
+        $this->getJson("/production/work-sessions/{$sessionId}")
+            ->assertStatus(200)
+            ->assertJsonPath('session.status', 'DRAFT')
+            ->assertJsonPath('session.intervals_count', 1)
+            ->assertJsonPath('session.items_count', 1)
+            ->assertJsonPath('session.items.0.actual_ok_qty', 85);
+
+        $this->assertDatabaseCount('production_claims', 0);
+        $this->assertDatabaseCount('production_logs', 0);
+    }
+
+    public function test_operator_switching_isolates_drafts_and_reopen_preserves_each_operators_data(): void
+    {
+        $this->actingAs($this->spvFitting);
+
+        MdOperatorMirror::create([
+            'code' => 'budi',
+            'name' => 'BUDI',
+            'department_code' => '403.2.1',
+            'status' => 'active',
+            'employment_seq' => 2,
+        ]);
+
+        // 1. Operator A (heru) creates draft, adds interval and kitir
+        $sessionA = $this->postJson('/production/work-sessions', [
+            'production_date' => $this->today,
+            'operator_code' => 'heru',
+            'process_id' => $this->procGerinda->id,
+        ])->assertStatus(201)->json('session.id');
+
+        $this->postJson("/production/work-sessions/{$sessionA}/intervals", [
+            'time_start' => '07:00',
+            'time_end' => '10:00',
+        ])->assertStatus(201);
+
+        $itemA = $this->postJson("/production/work-sessions/{$sessionA}/items", [
+            'traveler_number' => 'PFKTR-001',
+        ])->assertStatus(201)->json('item');
+
+        $this->patchJson("/production/work-sessions/{$sessionA}/items/{$itemA['id']}", [
+            'actual_ok_qty' => 70,
+            'reject_qty' => 2,
+        ])->assertStatus(200);
+
+        // 2. Operator B (budi) creates new draft, adds different interval and kitir
+        $sessionB = $this->postJson('/production/work-sessions', [
+            'production_date' => $this->today,
+            'operator_code' => 'budi',
+            'process_id' => $this->procGerinda->id,
+        ])->assertStatus(201)->json('session.id');
+
+        $this->assertNotSame($sessionA, $sessionB);
+
+        $this->postJson("/production/work-sessions/{$sessionB}/intervals", [
+            'time_start' => '08:00',
+            'time_end' => '11:00',
+        ])->assertStatus(201);
+
+        $itemB = $this->postJson("/production/work-sessions/{$sessionB}/items", [
+            'traveler_number' => 'PFKTR-002',
+        ])->assertStatus(201)->json('item');
+
+        $this->patchJson("/production/work-sessions/{$sessionB}/items/{$itemB['id']}", [
+            'actual_ok_qty' => 110,
+            'reject_qty' => 0,
+        ])->assertStatus(200);
+
+        // 3. Draft list has 2 isolated drafts
+        $this->getJson('/production/work-sessions?status=DRAFT')
+            ->assertStatus(200)
+            ->assertJsonPath('meta.total', 2);
+
+        // 4. Rapid repeat switch back to Operator A resumes the exact same draft and preserves A's data
+        $resumedA = $this->postJson('/production/work-sessions', [
+            'production_date' => $this->today,
+            'operator_code' => 'heru',
+            'process_id' => $this->procGerinda->id,
+        ])->assertStatus(200)->assertJson(['resumed' => true]);
+
+        $this->assertSame($sessionA, $resumedA->json('session.id'));
+
+        $this->getJson("/production/work-sessions/{$sessionA}")
+            ->assertStatus(200)
+            ->assertJsonPath('session.operator_code', 'HERU')
+            ->assertJsonPath('session.intervals_count', 1)
+            ->assertJsonPath('session.intervals.0.time_start', '07:00')
+            ->assertJsonPath('session.intervals.0.time_end', '10:00')
+            ->assertJsonPath('session.items_count', 1)
+            ->assertJsonPath('session.items.0.traveler_number', 'PFKTR-001')
+            ->assertJsonPath('session.items.0.actual_ok_qty', 70);
+
+        $this->getJson("/production/work-sessions/{$sessionB}")
+            ->assertStatus(200)
+            ->assertJsonPath('session.operator_code', 'BUDI')
+            ->assertJsonPath('session.intervals_count', 1)
+            ->assertJsonPath('session.intervals.0.time_start', '08:00')
+            ->assertJsonPath('session.items_count', 1)
+            ->assertJsonPath('session.items.0.traveler_number', 'PFKTR-002')
+            ->assertJsonPath('session.items.0.actual_ok_qty', 110);
+    }
+
+    public function test_async_race_guard_and_session_mutation_tracking_are_present_in_ui(): void
+    {
+        $this->actingAs($this->spvFitting);
+
+        $this->get('/production/work-session')
+            ->assertStatus(200)
+            ->assertSee('sessionSwitchSeq')
+            ->assertSee('sessionMutations')
+            ->assertSee('trackSessionMutation')
+            ->assertSee('flushPendingTimersForSession')
+            ->assertSee('${targetSessionId}:${item.id}', false);
+    }
 }

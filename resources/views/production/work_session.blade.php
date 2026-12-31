@@ -517,8 +517,14 @@
                 </div>
 
                 <div class="flex flex-col sm:flex-row gap-2 shrink-0" x-show="canEditSession">
+                    <button type="button" @click="saveToDraft()"
+                        :disabled="savingDraft || submitting || !canEditSession"
+                        class="w-full sm:w-auto min-h-[48px] px-5 py-3 rounded-xl border border-blue-200 bg-blue-50 hover:bg-blue-100 disabled:opacity-50 text-blue-700 font-bold text-sm flex items-center justify-center gap-2 transition-colors">
+                        <span class="material-icons-round text-xl" x-text="savingDraft ? 'sync' : 'save'"></span>
+                        <span x-text="savingDraft ? 'Menyimpan Draft...' : 'Simpan ke Draft'"></span>
+                    </button>
                     <button type="button" @click="openSubmitModal()"
-                        :disabled="!canSubmitSession || saveState === 'saving'"
+                        :disabled="!canSubmitSession || saveState === 'saving' || savingDraft"
                         class="w-full sm:w-auto min-h-[48px] px-6 py-3 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-md shadow-blue-500/20">
                         <span class="material-icons-round text-xl">check_circle</span>
                         <span>Submit Session</span>
@@ -610,6 +616,31 @@
                 </div>
             </div>
         </div>
+
+        {{-- Camera Scan Confirmation Modal --}}
+        <div x-show="showScanConfirmModal" x-cloak style="display: none;"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+            <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl space-y-4">
+                <div class="flex items-center gap-2.5 border-b border-slate-100 pb-3">
+                    <span class="material-icons-round text-blue-600 text-2xl">qr_code_2</span>
+                    <h3 class="font-bold text-base sm:text-lg text-slate-900">Konfirmasi Kitir</h3>
+                </div>
+
+                <p class="text-sm text-slate-700 font-medium break-words"
+                    x-text="'Kitir ' + pendingScannedCode + ' ditemukan. Tambahkan ke keranjang?'"></p>
+
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" @click="cancelScannedKitir()" :disabled="scanningKitir"
+                        class="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 text-sm font-semibold">
+                        Tidak
+                    </button>
+                    <button type="button" @click="confirmScannedKitir()" :disabled="scanningKitir"
+                        class="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-bold">
+                        <span x-text="scanningKitir ? 'Menambahkan...' : 'Ya, Tambahkan'"></span>
+                    </button>
+                </div>
+            </div>
+        </div>
     </div>
 @endsection
 
@@ -639,6 +670,10 @@ function workSessionApp(config) {
         showDrafts: false,
         loadingDrafts: false,
         draftsLoadFailed: false,
+        draftLoadSeq: 0,
+        sessionSwitchSeq: 0,
+        savingDraft: false,
+        sessionMutations: [],
 
         startingSession: false,
         busyInterval: false,
@@ -657,6 +692,8 @@ function workSessionApp(config) {
         scannerStatusText: '',
         scannerFeedback: '',
         scannerFeedbackType: 'success',
+        showScanConfirmModal: false,
+        pendingScannedCode: '',
         lifecycleBound: false,
 
         itemTimers: {},
@@ -785,23 +822,35 @@ function workSessionApp(config) {
             }
         },
 
-        async loadDrafts(page = 1) {
+        async loadDrafts(page = 1, { throwOnError = false } = {}) {
+            const seq = ++this.draftLoadSeq;
             this.loadingDrafts = true;
             this.draftsLoadFailed = false;
             try {
                 const data = await this.apiFetch(`${this.urls.list}?status=DRAFT&per_page=10&page=${page}`);
-                this.drafts = data.data || [];
+                if (seq !== this.draftLoadSeq) return;
+                const seen = new Set();
+                this.drafts = (data.data || []).filter(d => {
+                    if (!d || seen.has(d.id)) return false;
+                    seen.add(d.id);
+                    return true;
+                });
                 this.draftMeta = data.meta || this.draftMeta;
             } catch (e) {
+                if (seq !== this.draftLoadSeq) return;
                 this.drafts = [];
                 this.draftsLoadFailed = true;
                 this.setAlert('error', e.message);
+                if (throwOnError) throw e;
             } finally {
-                this.loadingDrafts = false;
+                if (seq === this.draftLoadSeq) {
+                    this.loadingDrafts = false;
+                }
             }
         },
 
         async startOrResumeSession() {
+            const switchSeq = ++this.sessionSwitchSeq;
             this.startingSession = true;
             this.alertMessage = '';
             try {
@@ -813,37 +862,78 @@ function workSessionApp(config) {
                         process_id: Number(this.header.process_id),
                     }),
                 });
+                if (switchSeq !== this.sessionSwitchSeq) return;
                 this.applySession(data.session);
                 this.saveState = 'saved';
                 this.setAlert('info', data.resumed ? 'Melanjutkan draft Work Session yang sudah ada.' : 'Draft Work Session baru dibuat.');
-                this.loadDrafts(1);
-                this.$nextTick(() => this.$refs.scannerInput?.focus());
+                await this.loadDrafts(1);
+                if (switchSeq === this.sessionSwitchSeq) {
+                    this.$nextTick(() => this.$refs.scannerInput?.focus());
+                }
             } catch (e) {
-                this.setAlert('error', e.message);
+                if (switchSeq === this.sessionSwitchSeq) {
+                    this.setAlert('error', e.message);
+                }
             } finally {
-                this.startingSession = false;
+                if (switchSeq === this.sessionSwitchSeq) {
+                    this.startingSession = false;
+                }
             }
         },
 
         async resumeDraftById(id) {
+            const switchSeq = ++this.sessionSwitchSeq;
             this.alertMessage = '';
             try {
                 const data = await this.apiFetch(`${this.urls.base}/${id}`);
+                if (switchSeq !== this.sessionSwitchSeq) return;
                 this.applySession(data.session);
                 this.header.production_date = data.session.production_date;
                 await this.loadLookups();
+                if (switchSeq !== this.sessionSwitchSeq) return;
                 this.header.operator_code = data.session.operator_code.toLowerCase();
                 this.header.process_id = data.session.process_target_id ? String(data.session.process_target_id) : '';
                 this.saveState = 'saved';
                 this.showDrafts = false;
                 this.$nextTick(() => this.$refs.scannerInput?.focus());
             } catch (e) {
-                this.setAlert('error', e.message);
+                if (switchSeq === this.sessionSwitchSeq) {
+                    this.setAlert('error', e.message);
+                }
             }
         },
 
+        flushPendingTimersForSession(targetSessionId) {
+            if (!targetSessionId) return;
+            for (const key of Object.keys(this.itemTimers)) {
+                const entry = this.itemTimers[key];
+                if (entry && entry.sessionId === targetSessionId) {
+                    clearTimeout(entry.timerId);
+                    delete this.itemTimers[key];
+                    this.persistItem(entry.item, targetSessionId);
+                }
+            }
+        },
+
+        trackSessionMutation(targetSessionId, promise) {
+            const tracked = {
+                sessionId: targetSessionId,
+                promise: Promise.resolve(promise).catch(() => {}),
+            };
+            this.sessionMutations.push(tracked);
+            tracked.promise.finally(() => {
+                this.sessionMutations = this.sessionMutations.filter(m => m !== tracked);
+            });
+            return promise;
+        },
+
         applySession(sess) {
+            const oldSessionId = this.session?.id ?? null;
+            if (oldSessionId && oldSessionId !== (sess?.id ?? null)) {
+                this.flushPendingTimersForSession(oldSessionId);
+            }
             this.session = sess;
+            this.editingIntervalId = null;
             this.itemErrors = {};
             this.failedItems = {};
             this.overrideRequiredIds = {};
@@ -864,24 +954,31 @@ function workSessionApp(config) {
 
         async addInterval() {
             if (!this.session) return;
+            const targetSessionId = this.session.id;
             this.busyInterval = true;
             this.saveState = 'saving';
             this.alertMessage = '';
-            try {
-                const data = await this.apiFetch(`${this.urls.base}/${this.session.id}/intervals`, {
-                    method: 'POST',
-                    body: JSON.stringify(this.newInterval),
-                });
-                this.session = data.session;
-                this.newInterval = { time_start: '', time_end: '' };
-                this.saveState = 'saved';
-                this.loadDrafts(this.draftMeta.current_page);
-            } catch (e) {
-                this.saveState = 'error';
-                this.setAlert('error', e.message);
-            } finally {
-                this.busyInterval = false;
-            }
+            const req = (async () => {
+                try {
+                    const data = await this.apiFetch(`${this.urls.base}/${targetSessionId}/intervals`, {
+                        method: 'POST',
+                        body: JSON.stringify(this.newInterval),
+                    });
+                    if (!this.session || this.session.id !== targetSessionId) return;
+                    this.session = data.session;
+                    this.newInterval = { time_start: '', time_end: '' };
+                    this.saveState = 'saved';
+                    await this.loadDrafts(1);
+                } catch (e) {
+                    if (this.session && this.session.id === targetSessionId) {
+                        this.saveState = 'error';
+                        this.setAlert('error', e.message);
+                    }
+                } finally {
+                    this.busyInterval = false;
+                }
+            })();
+            return this.trackSessionMutation(targetSessionId, req);
         },
 
         startEditInterval(iv) {
@@ -891,37 +988,52 @@ function workSessionApp(config) {
 
         async saveEditInterval(intervalId) {
             if (!this.session) return;
+            const targetSessionId = this.session.id;
             this.saveState = 'saving';
             this.alertMessage = '';
-            try {
-                const data = await this.apiFetch(`${this.urls.base}/${this.session.id}/intervals/${intervalId}`, {
-                    method: 'PUT',
-                    body: JSON.stringify(this.editIntervalForm),
-                });
-                this.session = data.session;
-                this.editingIntervalId = null;
-                this.saveState = 'saved';
-            } catch (e) {
-                this.saveState = 'error';
-                this.setAlert('error', e.message);
-            }
+            const req = (async () => {
+                try {
+                    const data = await this.apiFetch(`${this.urls.base}/${targetSessionId}/intervals/${intervalId}`, {
+                        method: 'PUT',
+                        body: JSON.stringify(this.editIntervalForm),
+                    });
+                    if (!this.session || this.session.id !== targetSessionId) return;
+                    this.session = data.session;
+                    this.editingIntervalId = null;
+                    this.saveState = 'saved';
+                    await this.loadDrafts(1);
+                } catch (e) {
+                    if (this.session && this.session.id === targetSessionId) {
+                        this.saveState = 'error';
+                        this.setAlert('error', e.message);
+                    }
+                }
+            })();
+            return this.trackSessionMutation(targetSessionId, req);
         },
 
         async deleteInterval(intervalId) {
             if (!this.session) return;
+            const targetSessionId = this.session.id;
             this.saveState = 'saving';
             this.alertMessage = '';
-            try {
-                const data = await this.apiFetch(`${this.urls.base}/${this.session.id}/intervals/${intervalId}`, {
-                    method: 'DELETE',
-                });
-                this.session = data.session;
-                this.saveState = 'saved';
-                this.loadDrafts(this.draftMeta.current_page);
-            } catch (e) {
-                this.saveState = 'error';
-                this.setAlert('error', e.message);
-            }
+            const req = (async () => {
+                try {
+                    const data = await this.apiFetch(`${this.urls.base}/${targetSessionId}/intervals/${intervalId}`, {
+                        method: 'DELETE',
+                    });
+                    if (!this.session || this.session.id !== targetSessionId) return;
+                    this.session = data.session;
+                    this.saveState = 'saved';
+                    await this.loadDrafts(1);
+                } catch (e) {
+                    if (this.session && this.session.id === targetSessionId) {
+                        this.saveState = 'error';
+                        this.setAlert('error', e.message);
+                    }
+                }
+            })();
+            return this.trackSessionMutation(targetSessionId, req);
         },
 
         async startScanner() {
@@ -929,6 +1041,8 @@ function workSessionApp(config) {
             this.cameraError = false;
             this.cameraErrorMessage = '';
             this.scannerFeedback = '';
+            this.showScanConfirmModal = false;
+            this.pendingScannedCode = '';
             this.scannerOpen = true;
             this.scannerStatusText = 'Meminta izin & menghubungkan kamera belakang...';
 
@@ -988,7 +1102,10 @@ function workSessionApp(config) {
                             const rawCode = (barcodes[0].rawValue || '').trim();
                             if (rawCode !== '') {
                                 this.scannerCooldownUntil = Date.now() + 1500;
-                                await this.addKitirByCode(rawCode, { fromCamera: true });
+                                this.stopScanner();
+                                this.pendingScannedCode = rawCode;
+                                this.showScanConfirmModal = true;
+                                return;
                             }
                         }
                     } catch (e) {}
@@ -1018,6 +1135,19 @@ function workSessionApp(config) {
             this.scannerOpen = false;
         },
 
+        async confirmScannedKitir() {
+            const code = (this.pendingScannedCode || '').trim();
+            if (!code || this.scanningKitir) return;
+            await this.addKitirByCode(code, { fromCamera: true });
+            this.showScanConfirmModal = false;
+            this.pendingScannedCode = '';
+        },
+
+        cancelScannedKitir() {
+            this.showScanConfirmModal = false;
+            this.pendingScannedCode = '';
+        },
+
         async addManualKitir() {
             await this.addKitirByCode(this.scanInput, { fromCamera: false });
         },
@@ -1025,45 +1155,52 @@ function workSessionApp(config) {
         async addKitirByCode(rawCode, { fromCamera = false } = {}) {
             const code = (rawCode || '').trim();
             if (!this.session || !code || this.scanningKitir) return;
+            const targetSessionId = this.session.id;
             this.scanningKitir = true;
             this.saveState = 'saving';
             this.alertMessage = '';
-            try {
-                const data = await this.apiFetch(`${this.urls.base}/${this.session.id}/items`, {
-                    method: 'POST',
-                    body: JSON.stringify({ traveler_number: code }),
-                });
-                this.session = data.session;
-                if (data.requires_override && data.item?.id) {
-                    this.overrideRequiredIds[data.item.id] = true;
+            const req = (async () => {
+                try {
+                    const data = await this.apiFetch(`${this.urls.base}/${targetSessionId}/items`, {
+                        method: 'POST',
+                        body: JSON.stringify({ traveler_number: code }),
+                    });
+                    if (!this.session || this.session.id !== targetSessionId) return;
+                    this.session = data.session;
+                    if (data.requires_override && data.item?.id) {
+                        this.overrideRequiredIds[data.item.id] = true;
+                    }
+                    if (!fromCamera) {
+                        this.scanInput = '';
+                    }
+                    this.saveState = 'saved';
+                    if (data.duplicate) {
+                        const msg = `Kitir ${code.toUpperCase()} sudah ada di cart (tidak diduplikasi).`;
+                        this.setAlert('warning', msg);
+                        this.scannerFeedbackType = 'warning';
+                        this.scannerFeedback = msg;
+                    } else {
+                        const msg = `Kitir ${data.item.traveler_number} ditambahkan ke cart.`;
+                        this.setAlert('success', msg);
+                        this.scannerFeedbackType = 'success';
+                        this.scannerFeedback = msg;
+                    }
+                    await this.loadDrafts(1);
+                } catch (e) {
+                    if (this.session && this.session.id === targetSessionId) {
+                        this.saveState = 'error';
+                        this.setAlert('error', e.message);
+                        this.scannerFeedbackType = 'error';
+                        this.scannerFeedback = e.message;
+                    }
+                } finally {
+                    this.scanningKitir = false;
+                    if (!fromCamera && this.session && this.session.id === targetSessionId) {
+                        this.$nextTick(() => this.$refs.scannerInput?.focus());
+                    }
                 }
-                if (!fromCamera) {
-                    this.scanInput = '';
-                }
-                this.saveState = 'saved';
-                if (data.duplicate) {
-                    const msg = `Kitir ${code.toUpperCase()} sudah ada di cart (tidak diduplikasi).`;
-                    this.setAlert('warning', msg);
-                    this.scannerFeedbackType = 'warning';
-                    this.scannerFeedback = msg;
-                } else {
-                    const msg = `Kitir ${data.item.traveler_number} ditambahkan ke cart.`;
-                    this.setAlert('success', msg);
-                    this.scannerFeedbackType = 'success';
-                    this.scannerFeedback = msg;
-                }
-                this.loadDrafts(this.draftMeta.current_page);
-            } catch (e) {
-                this.saveState = 'error';
-                this.setAlert('error', e.message);
-                this.scannerFeedbackType = 'error';
-                this.scannerFeedback = e.message;
-            } finally {
-                this.scanningKitir = false;
-                if (!fromCamera) {
-                    this.$nextTick(() => this.$refs.scannerInput?.focus());
-                }
-            }
+            })();
+            return this.trackSessionMutation(targetSessionId, req);
         },
 
         needsOverride(item) {
@@ -1071,7 +1208,13 @@ function workSessionApp(config) {
         },
 
         queueItemSave(item) {
-            if (!this.canEditSession) return;
+            if (!this.canEditSession || !this.session) return;
+            const targetSessionId = this.session.id;
+            const timerKey = `${targetSessionId}:${item.id}`;
+            if (this.itemTimers[timerKey]) {
+                clearTimeout(this.itemTimers[timerKey].timerId);
+                delete this.itemTimers[timerKey];
+            }
             if (Number(item.actual_ok_qty) < 0 || Number(item.reject_qty) < 0) {
                 this.itemErrors[item.id] = 'Nilai tidak boleh negatif.';
                 this.failedItems[item.id] = item;
@@ -1080,19 +1223,28 @@ function workSessionApp(config) {
             }
             delete this.itemErrors[item.id];
             this.saveState = 'saving';
-            if (this.itemTimers[item.id]) {
-                clearTimeout(this.itemTimers[item.id]);
-            }
-            this.itemTimers[item.id] = setTimeout(() => this.persistItem(item), 500);
+            this.itemTimers[timerKey] = {
+                sessionId: targetSessionId,
+                item,
+                timerId: setTimeout(() => {
+                    delete this.itemTimers[timerKey];
+                    this.persistItem(item, targetSessionId);
+                }, 500),
+            };
         },
 
-        async persistItem(item) {
-            if (!this.session) return;
-            const prev = this.itemQueues[item.id] || Promise.resolve();
+        async persistItem(item, explicitSessionId = null) {
+            const targetSessionId = explicitSessionId || this.session?.id;
+            if (!targetSessionId) return;
+            const queueKey = `${targetSessionId}:${item.id}`;
+            const prev = this.itemQueues[queueKey] || Promise.resolve();
             const run = prev.then(async () => {
-                this.saveState = 'saving';
+                const isCurrent = () => Boolean(this.session && this.session.id === targetSessionId);
+                if (isCurrent()) {
+                    this.saveState = 'saving';
+                }
                 try {
-                    const data = await this.apiFetch(`${this.urls.base}/${this.session.id}/items/${item.id}`, {
+                    const data = await this.apiFetch(`${this.urls.base}/${targetSessionId}/items/${item.id}`, {
                         method: 'PATCH',
                         body: JSON.stringify({
                             actual_ok_qty: Number(item.actual_ok_qty) || 0,
@@ -1101,48 +1253,138 @@ function workSessionApp(config) {
                             override_reason: item.override_reason || null,
                         }),
                     });
-                    delete this.failedItems[item.id];
-                    delete this.itemErrors[item.id];
-                    this.session.total_ok_qty = data.session.total_ok_qty;
-                    this.session.total_reject_qty = data.session.total_reject_qty;
-                    this.saveState = Object.keys(this.failedItems).length ? 'error' : 'saved';
-                } catch (e) {
-                    this.failedItems[item.id] = item;
-                    this.itemErrors[item.id] = e.message;
-                    if (e.data?.errors?.override_reason) {
-                        this.overrideRequiredIds[item.id] = true;
+                    if (isCurrent()) {
+                        delete this.failedItems[item.id];
+                        delete this.itemErrors[item.id];
+                        this.session.total_ok_qty = data.session.total_ok_qty;
+                        this.session.total_reject_qty = data.session.total_reject_qty;
+                        this.saveState = Object.keys(this.failedItems).length ? 'error' : 'saved';
+                        if (Object.keys(this.failedItems).length === 0) {
+                            await this.loadDrafts(1);
+                        }
+                    } else {
+                        await this.loadDrafts(1);
                     }
-                    this.saveState = 'error';
+                } catch (e) {
+                    if (isCurrent()) {
+                        this.failedItems[item.id] = item;
+                        this.itemErrors[item.id] = e.message;
+                        if (e.data?.errors?.override_reason) {
+                            this.overrideRequiredIds[item.id] = true;
+                        }
+                        this.saveState = 'error';
+                    }
                 }
             });
-            this.itemQueues[item.id] = run;
+            this.itemQueues[queueKey] = run;
             return run;
         },
 
         async retryFailedSaves() {
+            if (!this.session) return;
+            const targetSessionId = this.session.id;
             const items = Object.values(this.failedItems);
             for (const item of items) {
-                await this.persistItem(item);
+                await this.persistItem(item, targetSessionId);
+            }
+        },
+
+        async saveToDraft() {
+            if (!this.session || !this.canEditSession || this.savingDraft) return;
+            const targetSessionId = this.session.id;
+            const switchSeq = this.sessionSwitchSeq;
+            this.savingDraft = true;
+            this.saveState = 'saving';
+            this.alertMessage = '';
+
+            try {
+                if (this.editingIntervalId !== null) {
+                    await this.saveEditInterval(this.editingIntervalId);
+                    if (!this.session || this.session.id !== targetSessionId || switchSeq !== this.sessionSwitchSeq) return;
+                    if (this.editingIntervalId !== null) {
+                        return;
+                    }
+                }
+
+                const pendingMutations = this.sessionMutations
+                    .filter(m => m.sessionId === targetSessionId)
+                    .map(m => m.promise);
+                if (pendingMutations.length > 0) {
+                    await Promise.all(pendingMutations);
+                }
+                if (!this.session || this.session.id !== targetSessionId || switchSeq !== this.sessionSwitchSeq) return;
+
+                this.flushPendingTimersForSession(targetSessionId);
+                for (const item of Object.values(this.failedItems)) {
+                    this.persistItem(item, targetSessionId);
+                }
+
+                const sessionQueues = Object.entries(this.itemQueues)
+                    .filter(([key]) => key.startsWith(`${targetSessionId}:`))
+                    .map(([, p]) => p);
+                if (sessionQueues.length > 0) {
+                    await Promise.all(sessionQueues);
+                }
+                if (!this.session || this.session.id !== targetSessionId || switchSeq !== this.sessionSwitchSeq) return;
+
+                if (Object.keys(this.failedItems).length > 0 || Object.keys(this.itemErrors).length > 0) {
+                    this.saveState = 'error';
+                    this.setAlert('error', 'Sebagian perubahan item gagal disimpan. Periksa item yang ditandai lalu klik Retry atau Simpan ke Draft lagi.');
+                    return;
+                }
+
+                const fresh = await this.apiFetch(`${this.urls.base}/${targetSessionId}`);
+                if (!this.session || this.session.id !== targetSessionId || switchSeq !== this.sessionSwitchSeq) return;
+
+                const hasNewTimers = Object.values(this.itemTimers).some(entry => entry && entry.sessionId === targetSessionId);
+                if (!hasNewTimers && Object.keys(this.failedItems).length === 0) {
+                    this.session = fresh.session;
+                }
+
+                await this.loadDrafts(1, { throwOnError: true });
+                if (!this.session || this.session.id !== targetSessionId || switchSeq !== this.sessionSwitchSeq) return;
+
+                this.saveState = 'saved';
+                this.setAlert('success', 'Draft berhasil disimpan.');
+            } catch (e) {
+                if (this.session && this.session.id === targetSessionId && switchSeq === this.sessionSwitchSeq) {
+                    this.saveState = 'error';
+                    this.setAlert('error', e.message || 'Gagal menyimpan draft. Silakan coba lagi.');
+                }
+            } finally {
+                this.savingDraft = false;
             }
         },
 
         async deleteItem(itemId) {
             if (!this.session) return;
+            const targetSessionId = this.session.id;
+            const timerKey = `${targetSessionId}:${itemId}`;
+            if (this.itemTimers[timerKey]) {
+                clearTimeout(this.itemTimers[timerKey].timerId);
+                delete this.itemTimers[timerKey];
+            }
             this.saveState = 'saving';
             this.alertMessage = '';
-            try {
-                const data = await this.apiFetch(`${this.urls.base}/${this.session.id}/items/${itemId}`, {
-                    method: 'DELETE',
-                });
-                delete this.failedItems[itemId];
-                delete this.itemErrors[itemId];
-                this.session = data.session;
-                this.saveState = 'saved';
-                this.loadDrafts(this.draftMeta.current_page);
-            } catch (e) {
-                this.saveState = 'error';
-                this.setAlert('error', e.message);
-            }
+            const req = (async () => {
+                try {
+                    const data = await this.apiFetch(`${this.urls.base}/${targetSessionId}/items/${itemId}`, {
+                        method: 'DELETE',
+                    });
+                    if (!this.session || this.session.id !== targetSessionId) return;
+                    delete this.failedItems[itemId];
+                    delete this.itemErrors[itemId];
+                    this.session = data.session;
+                    this.saveState = 'saved';
+                    await this.loadDrafts(1);
+                } catch (e) {
+                    if (this.session && this.session.id === targetSessionId) {
+                        this.saveState = 'error';
+                        this.setAlert('error', e.message);
+                    }
+                }
+            })();
+            return this.trackSessionMutation(targetSessionId, req);
         },
 
         openSubmitModal() {
